@@ -67,6 +67,11 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 ---
 
+## Aggiornamenti del database
+- **Aggiornamento 2** (percentuale di civici verificati): esegui una volta [`supabase/aggiornamento_2.sql`](supabase/aggiornamento_2.sql) nell'SQL Editor.
+
+---
+
 ## Uso
 
 **Invitare una persona**: Supabase → Authentication → Users → Invite user. Al primo accesso compare nella sezione *Persone* dell'app, dove le dai un nome.

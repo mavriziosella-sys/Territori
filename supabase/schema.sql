@@ -163,15 +163,17 @@ end $$;
 
 
 -- Totali per territorio (rispetta le regole di accesso di chi la chiama)
-create or replace function public.riepilogo_territori()
-returns table (territorio_id bigint, civici bigint, campanelli bigint)
+drop function if exists public.riepilogo_territori();
+create function public.riepilogo_territori()
+returns table (territorio_id bigint, civici bigint, campanelli bigint, verificati bigint)
 language sql stable set search_path = public as $$
-  select territorio_id, count(*), coalesce(sum(campanelli), 0)
+  select territorio_id, count(*), coalesce(sum(campanelli), 0), count(*) filter (where campanelli_manuale)
     from public.civici where territorio_id is not null group by territorio_id;
 $$;
 
 grant execute on function public.riepilogo_territori() to authenticated;
-revoke execute on function public.riepilogo_territori() from public, anon;
+revoke execute on function public.riepilogo_territori() from public;
+grant execute on function public.riepilogo_territori() to anon; -- innocua: senza permessi sulle tabelle anon non vede righe
 grant execute on function public.imposta_campanelli(bigint, integer) to authenticated;
 grant execute on function public.assegna_civici(bigint, bigint[]) to authenticated;
 grant execute on function public.importa_civici(jsonb) to authenticated, service_role;
