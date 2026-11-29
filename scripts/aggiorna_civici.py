@@ -84,7 +84,9 @@ def pip(lat, lon, poly):
 class Supabase:
     def __init__(self, url, key):
         self.url = url.rstrip("/")
-        self.h = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        self.h = {"apikey": key, "Content-Type": "application/json"}
+        if not key.startswith("sb_"):  # le vecchie chiavi JWT vanno anche in Authorization
+            self.h["Authorization"] = f"Bearer {key}"
 
     def _req(self, method, path, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None

@@ -18,5 +18,5 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
           curl -fsS "$SUPABASE_URL/rest/v1/territori?select=id&limit=1" \
-            -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" > /dev/null
+            -H "apikey: $SUPABASE_SERVICE_KEY" > /dev/null
           echo "Supabase attivo"
