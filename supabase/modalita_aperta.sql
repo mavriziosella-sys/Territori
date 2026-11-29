@@ -20,3 +20,4 @@ grant execute on function public.imposta_campanelli(bigint, integer) to anon;
 grant execute on function public.assegna_civici(bigint, bigint[]) to anon;
 grant execute on function public.importa_civici(jsonb) to anon;
 grant execute on function public.riepilogo_territori() to anon;
+grant execute on function public.imposta_non_visitare(bigint, boolean) to anon;

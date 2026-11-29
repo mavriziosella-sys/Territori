@@ -26,6 +26,7 @@ import zipfile
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -255,7 +256,10 @@ def main():
 
     if anncsu:  # pulizia: civici OSM ora coperti da ANNCSU (solo se nessuno ne ha inserito i campanelli)
         tieni = {r["chiave"] for r in osm_extra}
-        vecchi = sb.tutti("/rest/v1/civici?select=id,chiave&fonte=like.OSM*&campanelli_manuale=is.false&order=id")
+        try:
+            vecchi = sb.tutti("/rest/v1/civici?select=id,chiave&fonte=like.OSM*&campanelli_manuale=is.false&non_visitare=is.false&order=id")
+        except urllib.error.HTTPError:  # database senza la colonna non_visitare (aggiornamento_3 non eseguito)
+            vecchi = sb.tutti("/rest/v1/civici?select=id,chiave&fonte=like.OSM*&campanelli_manuale=is.false&order=id")
         via = [c["id"] for c in vecchi if c["chiave"] not in tieni]
         if via:
             sb.elimina(via)

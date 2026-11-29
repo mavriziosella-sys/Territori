@@ -31,11 +31,14 @@ create table if not exists public.civici (
   lon                 double precision not null,
   campanelli          integer not null default 1 check (campanelli >= 0),
   campanelli_manuale  boolean not null default false,  -- true = inserito da una persona, l'aggiornamento automatico non lo tocca
+  non_visitare        boolean not null default false,  -- true = da non visitare (non conta nei campanelli)
   territorio_id       bigint references public.territori(id) on delete set null,
   fonte               text,
   aggiornato_il       timestamptz not null default now(),
   aggiornato_da       uuid references public.profili(id) on delete set null
 );
+
+alter table public.civici add column if not exists non_visitare boolean not null default false;
 
 create index if not exists civici_latlon_idx on public.civici (lat, lon);
 create index if not exists civici_territorio_idx on public.civici (territorio_id);
@@ -165,13 +168,32 @@ end $$;
 -- Totali per territorio (rispetta le regole di accesso di chi la chiama)
 drop function if exists public.riepilogo_territori();
 create function public.riepilogo_territori()
-returns table (territorio_id bigint, civici bigint, campanelli bigint, verificati bigint)
+returns table (territorio_id bigint, civici bigint, campanelli bigint, verificati bigint, non_visitare bigint)
 language sql stable set search_path = public as $$
-  select territorio_id, count(*), coalesce(sum(campanelli), 0), count(*) filter (where campanelli_manuale)
+  select territorio_id, count(*),
+         coalesce(sum(campanelli) filter (where not non_visitare), 0),
+         count(*) filter (where campanelli_manuale),
+         count(*) filter (where non_visitare)
     from public.civici where territorio_id is not null group by territorio_id;
 $$;
 
+-- Segna o toglie "non visitare" (stesse regole di imposta_campanelli)
+create or replace function public.imposta_non_visitare(p_civico bigint, p_valore boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update public.civici c
+     set non_visitare = coalesce(p_valore, false), aggiornato_il = now(), aggiornato_da = auth.uid()
+   where c.id = p_civico
+     and (public.is_admin()
+          or c.territorio_id in (select id from public.territori where assegnato_a = auth.uid()));
+  if not found then
+    raise exception 'Civico non trovato o non autorizzato';
+  end if;
+end $$;
+
 grant execute on function public.riepilogo_territori() to authenticated;
+revoke execute on function public.imposta_non_visitare(bigint, boolean) from public;
+grant execute on function public.imposta_non_visitare(bigint, boolean) to authenticated, anon; -- sicuro: senza permessi non modifica nulla
 revoke execute on function public.riepilogo_territori() from public;
 grant execute on function public.riepilogo_territori() to anon; -- innocua: senza permessi sulle tabelle anon non vede righe
 grant execute on function public.imposta_campanelli(bigint, integer) to authenticated;
