@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
-"""Aggiornamento mensile dei civici da OpenStreetMap verso Supabase.
+"""Aggiornamento mensile dei civici verso Supabase.
 
-- Scarica tutti i civici del comune (default: Ravenna) da Overpass.
-- Li carica con la funzione `importa_civici`: i nuovi vengono aggiunti, quelli esistenti
-  aggiornati, MA i campanelli inseriti a mano e i territori già assegnati non vengono toccati.
-- I civici nuovi che cadono dentro un territorio esistente vengono assegnati a quel territorio.
+Fonti:
+- ANNCSU (Agenzia Entrate/Istat), fonte principale: indirizzario open data della regione,
+  filtrato sul comune tramite codice Istat.
+- OpenStreetMap, solo a integrazione: entrano i civici OSM che ANNCSU non ha
+  (stesso numero entro 30 m = già presente, scartato).
 
-Variabili d'ambiente: SUPABASE_URL, SUPABASE_SERVICE_KEY, COMUNE (facoltativa).
+Il caricamento usa la funzione `importa_civici`: i nuovi vengono aggiunti, quelli esistenti
+aggiornati, MA i campanelli inseriti a mano e i territori già assegnati non vengono toccati.
+I civici OSM ormai coperti da ANNCSU vengono rimossi (se nessuno ne ha inserito i campanelli).
+I civici nuovi che cadono dentro un territorio esistente vengono assegnati a quel territorio.
+
+Variabili d'ambiente: SUPABASE_URL, SUPABASE_SERVICE_KEY (obbligatorie);
+COMUNE (nome per OSM, default Ravenna), COMUNE_ISTAT (default 039014),
+ANNCSU_REGIONE (codice file regionale, default EMIL).
 Solo libreria standard: nessuna dipendenza da installare.
 """
+import csv
+import io
 import json
+import math
 import os
+import zipfile
 import re
 import sys
 import time
 import urllib.parse
 import urllib.request
 
+ANNCSU_URL = "https://anncsu.open.agenziaentrate.gov.it/age-inspire/opendata/anncsu/getds.php?INDIR_{}"
+PREPOSIZIONI = {"di", "del", "dello", "della", "dei", "degli", "delle", "da", "dal", "dalla", "dai", "dalle",
+                "in", "e", "a", "al", "allo", "alla", "ai", "agli", "alle", "su", "sul", "sulla", "per", "tra", "fra"}
+ACCENTI = {"A": "à", "E": "è", "I": "ì", "O": "ò", "U": "ù"}
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 
 
@@ -26,6 +42,88 @@ def norm(s):
 
 def chiave(via, num):
     return f"{norm(via)}|{norm(num)}"
+
+
+def bella_via(odonimo):
+    """'VIA DELLA LIBERTA'' -> 'Via della Libertà', 'VIA DELL'ALBERO' -> 'Via dell'Albero'."""
+    s = re.sub(r"([AEIOU])'(?=\s|$)", lambda m: ACCENTI[m.group(1)], odonimo.strip().upper())
+    parole = []
+    for i, w in enumerate(s.split()):
+        pezzi = w.split("'")
+        out = []
+        for j, p in enumerate(pezzi):
+            p = p.lower()
+            minuscola = (p in PREPOSIZIONI or p in {"dell", "dall", "all", "nell", "sull", "d", "l"}) and (i > 0 or j > 0)
+            if j < len(pezzi) - 1 and i > 0 and p in {"dell", "dall", "all", "nell", "sull", "d", "l"}:
+                minuscola = True
+            out.append(p if minuscola or not p else p[0].upper() + p[1:])
+        parole.append("'".join(out))
+    return " ".join(parole)
+
+
+def scarica_anncsu(regione, istat):
+    """Restituisce le righe ANNCSU del comune, già nel formato di importa_civici."""
+    req = urllib.request.Request(ANNCSU_URL.format(regione), headers={"User-Agent": "territori-aggiornamento/1.0"})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        dati = r.read()
+    if dati[:2] == b"PK":  # zip
+        z = zipfile.ZipFile(io.BytesIO(dati))
+        nome = next(n for n in z.namelist() if n.lower().endswith((".csv", ".txt")))
+        dati = z.read(nome)
+    return leggi_anncsu(io.StringIO(dati.decode("latin-1")), istat)
+
+
+def leggi_anncsu(testo, istat):
+    righe = []
+    for x in csv.DictReader(testo, delimiter=";"):
+        if x.get("CODICE_ISTAT") != istat:
+            continue
+        try:
+            lon = float(x["COORD_X_COMUNE"].replace(",", "."))
+            lat = float(x["COORD_Y_COMUNE"].replace(",", "."))
+        except (ValueError, AttributeError):
+            continue
+        if not (-90 < lat < 90 and -180 < lon < 180) or (lat == 0 and lon == 0):
+            continue
+        num = (x.get("CIVICO") or "").strip()
+        if not num:
+            continue
+        esp = (x.get("ESPONENTE") or "").strip()
+        if esp:
+            num = f"{num}/{esp}"
+        via = bella_via(x.get("ODONIMO") or "")
+        righe.append({"chiave": chiave(via, num), "via": via, "numero": num, "lat": lat, "lon": lon,
+                      "campanelli": 1, "fonte": f"ANNCSU {x.get('PROGRESSIVO_ACCESSO', '')}".strip()})
+    return righe
+
+
+def num_base(n):
+    return re.sub(r"[^0-9a-z]", "", norm(n))
+
+
+def dist_m(a, b):
+    dy = (a["lat"] - b["lat"]) * 110540
+    dx = (a["lon"] - b["lon"]) * 111320 * math.cos(math.radians(a["lat"]))
+    return math.hypot(dx, dy)
+
+
+def integra_osm(anncsu, osm, raggio=30.0):
+    """Tiene solo i civici OSM che ANNCSU non ha già."""
+    chiavi = {r["chiave"] for r in anncsu}
+    cella = 0.001  # ~100 m
+    griglia = {}
+    for r in anncsu:
+        griglia.setdefault((int(r["lat"] / cella), int(r["lon"] / cella)), []).append(r)
+    tenuti = []
+    for o in osm:
+        if o["chiave"] in chiavi:
+            continue
+        cy, cx = int(o["lat"] / cella), int(o["lon"] / cella)
+        vicini = [r for dy in (-1, 0, 1) for dx in (-1, 0, 1) for r in griglia.get((cy + dy, cx + dx), [])]
+        if any(num_base(r["numero"]) == num_base(o["numero"]) and dist_m(r, o) <= raggio for r in vicini):
+            continue
+        tenuti.append(o)
+    return tenuti
 
 
 def query_comune(comune):
@@ -107,6 +205,11 @@ class Supabase:
                 return out
             start += 1000
 
+    def elimina(self, ids):
+        for i in range(0, len(ids), 200):
+            blocco = ",".join(str(x) for x in ids[i:i + 200])
+            self._req("DELETE", f"/rest/v1/civici?id=in.({blocco})", headers={"Prefer": "return=minimal"})
+
     def assegna(self, territorio_id, ids):
         for i in range(0, len(ids), 200):
             blocco = ",".join(str(x) for x in ids[i:i + 200])
@@ -117,15 +220,31 @@ class Supabase:
 def main():
     url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SERVICE_KEY")
     comune = os.environ.get("COMUNE") or "Ravenna"
-    if not url or not key:
-        raise SystemExit("Mancano SUPABASE_URL o SUPABASE_SERVICE_KEY")
+    istat = os.environ.get("COMUNE_ISTAT") or "039014"
+    regione = os.environ.get("ANNCSU_REGIONE") or "EMIL"
     sb = Supabase(url, key)
 
-    print(f"Scarico i civici di {comune} da OpenStreetMap…")
-    righe = converti(scarica_osm(comune)["elements"])
-    print(f"{len(righe)} civici trovati")
+    anncsu = []
+    try:
+        print(f"Scarico ANNCSU ({regione}) e filtro il comune {istat}…")
+        anncsu = scarica_anncsu(regione, istat)
+        print(f"ANNCSU: {len(anncsu)} civici con coordinate")
+    except Exception as e:  # noqa: BLE001
+        print(f"ANNCSU non disponibile ({e}): uso solo OpenStreetMap", file=sys.stderr)
+
+    osm = []
+    try:
+        print(f"Scarico i civici di {comune} da OpenStreetMap…")
+        osm = converti(scarica_osm(comune)["elements"])
+        print(f"OSM: {len(osm)} civici")
+    except BaseException as e:  # noqa: BLE001
+        print(f"OpenStreetMap non disponibile ({e})", file=sys.stderr)
+
+    osm_extra = integra_osm(anncsu, osm) if anncsu else osm
+    righe = anncsu + osm_extra
+    print(f"Da caricare: {len(anncsu)} ANNCSU + {len(osm_extra)} solo OSM")
     if len(righe) < 100:
-        raise SystemExit("Troppo pochi civici: probabile errore di Overpass, non aggiorno nulla")
+        raise SystemExit("Troppo pochi civici: probabile errore delle fonti, non aggiorno nulla")
 
     nuovi = aggiornati = 0
     for i in range(0, len(righe), 2000):
@@ -133,6 +252,14 @@ def main():
         nuovi += r["nuovi"]
         aggiornati += r["aggiornati"]
     print(f"Caricati: {nuovi} nuovi, {aggiornati} aggiornati")
+
+    if anncsu:  # pulizia: civici OSM ora coperti da ANNCSU (solo se nessuno ne ha inserito i campanelli)
+        tieni = {r["chiave"] for r in osm_extra}
+        vecchi = sb.tutti("/rest/v1/civici?select=id,chiave&fonte=like.OSM*&campanelli_manuale=is.false&order=id")
+        via = [c["id"] for c in vecchi if c["chiave"] not in tieni]
+        if via:
+            sb.elimina(via)
+        print(f"Civici OSM rimossi perché già presenti in ANNCSU: {len(via)}")
 
     territori = sb.tutti("/rest/v1/territori?select=id,poligono&order=id")
     liberi = sb.tutti("/rest/v1/civici?select=id,lat,lon&territorio_id=is.null&order=id")

@@ -5,7 +5,7 @@ Web app per il censimento dei civici e dei campanelli e per la divisione in terr
 - **Amministratore**: importa i civici, disegna i territori a mano o li fa dividere in automatico con lo stesso numero di campanelli, assegna ogni territorio a una persona.
 - **Utente**: vede solo i territori assegnati a lui e aggiorna il numero di campanelli, da PC o da telefono.
 - **Dati**: Supabase (database + login). Si salva solo il numero di campanelli per civico, nessun nome.
-- **Aggiornamento automatico**: il giorno 1 di ogni mese GitHub scarica i civici di Ravenna da OpenStreetMap e li aggiorna. I campanelli inseriti a mano e i territori non vengono toccati.
+- **Aggiornamento automatico**: il giorno 1 di ogni mese GitHub scarica i civici di Ravenna da **ANNCSU** (archivio nazionale Agenzia Entrate/Istat, fonte principale, ~78.000 civici con coordinate) e da **OpenStreetMap** (solo per i civici che ANNCSU non ha). I campanelli inseriti a mano e i territori non vengono toccati.
 
 Indirizzo dell'app (dopo il passo 6): **https://mavriziosella-sys.github.io/Territori/**
 
@@ -60,7 +60,7 @@ Su GitHub: **Settings → Secrets and variables → Actions → New repository s
 
 Poi carica subito i civici: **Actions → Aggiorna civici → Run workflow**. In pochi minuti il database contiene tutti i civici di Ravenna presenti su OpenStreetMap.
 
-Per un altro comune: **Settings → Secrets and variables → Actions → Variables → New variable** `COMUNE` = nome esatto del comune.
+Per un altro comune: **Settings → Secrets and variables → Actions → Variables** crea `COMUNE` (nome esatto, per OSM), `COMUNE_ISTAT` (codice Istat a 6 cifre) e, se fuori dall'Emilia-Romagna, `ANNCSU_REGIONE` (codice del file regionale ANNCSU, es. `LOMB`, `VENE`, `TOSC`).
 
 ### 6. Pubblica la pagina
 **Settings → Pages** → Source: *Deploy from a branch* → Branch `main`, cartella `/ (root)` → **Save**. Dopo un minuto l'app è online all'indirizzo sopra.
