@@ -83,6 +83,12 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Censire i campanelli**: si clicca un civico sulla mappa oppure si usa l'elenco del territorio e si scrive il numero. I civici con la scritta *stimato* hanno ancora il valore automatico (1, o il numero di appartamenti se presente su OpenStreetMap).
 
+**Modificare i confini (admin)**: apri un territorio → *Modifica confini*. Trascini i punti bianchi, tocchi un punto per toglierlo, trascini i punti piccoli arancioni per aggiungerne. Con *Salva* i civici che entrano passano al territorio; quelli che escono vanno al territorio vicino che li contiene, altrimenti restano liberi.
+
+**Spostare un singolo civico (admin)**: tocchi il civico sulla mappa e scegli il territorio dal menu.
+
+**Senza rete**: l'app si apre anche offline con gli ultimi dati scaricati e le zone di mappa già viste. I campanelli inseriti senza rete restano sul telefono e vengono inviati da soli appena torna la connessione (in alto compare "Offline · N da inviare"). Creare, modificare o eliminare territori richiede la rete. Prima di uscire conviene aprire il proprio territorio con la rete, così dati e mappa restano salvati.
+
 **Altre fonti di civici**: *Importa civici → CSV* accetta l'estratto ANNCSU o qualsiasi CSV con via, numero, latitudine e longitudine in gradi decimali.
 
 ---

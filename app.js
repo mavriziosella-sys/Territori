@@ -22,6 +22,58 @@ const show = v => { for (const id of ['vLogin', 'vSetup', 'vApp']) $(id).classLi
 if (!CFG.supabaseUrl || CFG.supabaseUrl.startsWith('INCOLLA')) { show('vSetup'); throw new Error('config mancante'); }
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 
+// ---------------- offline: copia locale dei dati e coda delle modifiche ----------------
+const K_COPIA = 'territori-copia-v1', K_CODA = 'territori-coda-v1';
+const leggi = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const scrivi = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+let coda = leggi(K_CODA) || {}; // { idCivico: campanelli }
+let offline = !navigator.onLine;
+const erroreRete = e => !navigator.onLine || e instanceof TypeError || /fetch|network|Load failed/i.test(e?.message || '');
+function serveRete() {
+  if (navigator.onLine && !offline) return true;
+  msg('Serve la connessione per questa operazione.', true); return false;
+}
+function aggiornaNet() {
+  const n = Object.keys(coda).length, el = $('net'); if (!el) return;
+  el.classList.toggle('hidden', !offline && !n);
+  el.classList.toggle('off', offline);
+  el.textContent = offline ? (n ? `Offline · ${n} da inviare` : 'Offline') : `Invio ${n} modifiche…`;
+}
+let tCopia = null;
+function scriviCopia() {
+  clearTimeout(tCopia); tCopia = null;
+  if (!ter.size && !civ.size) return;
+  const tutti = [...civ.values()];
+  const scelti = tutti.filter(c => c.territorio_id).concat(tutti.filter(c => !c.territorio_id).slice(0, 8000));
+  scrivi(K_COPIA, { quando: Date.now(), ter: [...ter.values()], riep: [...riep], persone, civ: scelti.slice(0, 25000) });
+}
+function salvaCopia() { clearTimeout(tCopia); tCopia = setTimeout(scriviCopia, 800); }
+function caricaCopia() {
+  const k = leggi(K_COPIA); if (!k) return false;
+  ter.clear(); for (const t of k.ter) ter.set(t.id, t);
+  riep.clear(); for (const [id, r] of k.riep) riep.set(id, r);
+  persone = k.persone || [];
+  civ.clear(); for (const c of k.civ) civ.set(c.id, c);
+  for (const [id, n] of Object.entries(coda)) { const c = civ.get(+id); if (c) { c.campanelli = n; c.campanelli_manuale = true; } }
+  return k.quando;
+}
+let inInvio = false;
+async function inviaCoda() {
+  if (inInvio || !navigator.onLine || !Object.keys(coda).length) { aggiornaNet(); return; }
+  inInvio = true; let inviate = 0; aggiornaNet();
+  try {
+    for (const [id, n] of Object.entries(coda)) {
+      try { await rpc('imposta_campanelli', { p_civico: +id, p_campanelli: n }); delete coda[id]; inviate++; scrivi(K_CODA, coda); }
+      catch (e) { if (erroreRete(e)) { offline = true; break; } delete coda[id]; scrivi(K_CODA, coda); fail(e); }
+    }
+    if (inviate) { offline = false; await loadRiepilogo(); renderTer(); renderTable(); renderStats(); salvaCopia(); msg(`Inviate ${inviate} modifiche fatte offline ✓`); }
+  } finally { inInvio = false; aggiornaNet(); }
+}
+window.addEventListener('online', () => { offline = false; aggiornaNet(); inviaCoda(); if (me) loadAll().catch(() => {}); });
+window.addEventListener('offline', () => { offline = true; aggiornaNet(); if (tCopia) scriviCopia(); });
+window.addEventListener('pagehide', () => { if (tCopia) scriviCopia(); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
 // ---------------- stato ----------------
 let me = null, admin = false, map = null, rend, gTer, gCiv, meMarker;
 const ter = new Map(), civ = new Map(), riep = new Map();
@@ -106,6 +158,17 @@ $('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
 $('bReload').onclick = () => loadAll().catch(fail);
 
 async function loadAll() {
+  try { await loadAllRete(); offline = false; aggiornaNet(); salvaCopia(); inviaCoda(); }
+  catch (e) {
+    if (!erroreRete(e)) throw e;
+    offline = true; aggiornaNet();
+    if (tCopia) scriviCopia();
+    const quando = caricaCopia();
+    renderAll();
+    msg(quando ? `Sei offline: uso i dati salvati il ${new Date(quando).toLocaleString('it', { dateStyle: 'short', timeStyle: 'short' })}` : 'Sei offline e non ci sono dati salvati su questo dispositivo.', !quando);
+  }
+}
+async function loadAllRete() {
   msg('Carico…');
   const ts = await fetchAll(() => sb.from('territori').select('*').order('id'));
   ter.clear(); for (const t of ts) ter.set(t.id, t);
@@ -115,7 +178,7 @@ async function loadAll() {
     await loadView();
   } else {
     const cs = await fetchAll(() => sb.from('civici').select('*').order('id'));
-    civ.clear(); for (const c of cs) civ.set(c.id, c);
+    civ.clear(); for (const c of cs) { if (coda[c.id] != null) { c.campanelli = coda[c.id]; c.campanelli_manuale = true; } civ.set(c.id, c); }
     if (ter.size) map.fitBounds(L.featureGroup([...ter.values()].map(t => L.polygon(t.poligono))).getBounds(), { padding: [20, 20] });
   }
   renderAll(); msg('');
@@ -130,14 +193,16 @@ function bboxQuery(s, w, n, e) {
 async function loadView() {
   if (!admin || map.getZoom() < 15) { if (admin && map.getZoom() < 15) msg('Avvicinati (zoom 15+) per vedere i civici.'); return; }
   const b = map.getBounds().pad(.1);
-  const cs = await fetchAll(bboxQuery(b.getSouth(), b.getWest(), b.getNorth(), b.getEast()));
-  for (const c of cs) civ.set(c.id, c);
-  renderCiv(); renderStats(); msg('');
+  let cs;
+  try { cs = await fetchAll(bboxQuery(b.getSouth(), b.getWest(), b.getNorth(), b.getEast())); }
+  catch (e) { if (erroreRete(e)) { offline = true; aggiornaNet(); return; } throw e; }
+  for (const c of cs) { if (coda[c.id] != null) { c.campanelli = coda[c.id]; c.campanelli_manuale = true; } civ.set(c.id, c); }
+  renderCiv(); renderStats(); salvaCopia(); msg('');
 }
 
 // ---------------- disegno ----------------
 const colorOf = c => ter.get(c.territorio_id)?.colore || '#51636a';
-function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); }
+function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); salvaCopia(); }
 function renderTer() {
   gTer.clearLayers();
   for (const t of ter.values()) {
@@ -145,7 +210,7 @@ function renderTer() {
     const sel = t.id === selTer;
     L.polygon(t.poligono, { color: t.colore, weight: sel ? 4 : 2.5, opacity: .95, fillColor: t.colore, fillOpacity: sel ? .2 : .1 }).addTo(gTer)
       .bindTooltip(`${esc(t.nome)} · ${r.c}`, { permanent: true, direction: 'center', className: 'lbl' })
-      .on('click', () => { if (!drawMode) apriTerritorio(t.id).catch(fail); });
+      .on('click', () => { if (!drawMode && !edit) apriTerritorio(t.id).catch(fail); });
   }
 }
 function renderCiv() {
@@ -153,7 +218,7 @@ function renderCiv() {
   for (const c of civ.values()) {
     const m = L.circleMarker([c.lat, c.lon], { renderer: rend, radius: Math.min(4 + Math.sqrt(c.campanelli) * 1.3, 13), color: '#fff', weight: 1.5, fillColor: colorOf(c), fillOpacity: c.campanelli_manuale ? 1 : .55 });
     m.bindTooltip(`${esc(c.via)} ${esc(c.numero)} — ${c.campanelli} campanell${c.campanelli === 1 ? 'o' : 'i'}`);
-    m.on('click', () => { if (!drawMode) openCiv(c, m); });
+    m.on('click', () => { if (!drawMode && !edit) openCiv(c, m); });
     m.addTo(gCiv);
   }
 }
@@ -199,20 +264,40 @@ $('tbPers').addEventListener('change', async e => {
 // ---------------- civici: campanelli ----------------
 async function setCamp(c, n) {
   n = Math.max(0, parseInt(n) || 0);
-  if (n === c.campanelli) return;
-  try { await rpc('imposta_campanelli', { p_civico: c.id, p_campanelli: n }); c.campanelli = n; c.campanelli_manuale = true; await loadRiepilogo(); renderTer(); renderCiv(); renderTable(); renderStats(); aggiornaRigaCiv(c); renderKpi(); msg(`${c.via} ${c.numero}: ${n} campanell${n === 1 ? 'o' : 'i'} ✓`); }
-  catch (x) { fail(x); }
+  if (n === c.campanelli && c.campanelli_manuale) return;
+  // aggiornamento immediato sullo schermo, poi invio (o coda se offline)
+  const r = riep.get(c.territorio_id);
+  if (r) { r.c += n - c.campanelli; if (r.v != null && !c.campanelli_manuale) r.v++; }
+  c.campanelli = n; c.campanelli_manuale = true;
+  coda[c.id] = n; scrivi(K_CODA, coda);
+  renderTer(); renderCiv(); renderTable(); renderStats(); aggiornaRigaCiv(c); renderKpi(); salvaCopia();
+  const testo = `${c.via} ${c.numero}: ${n} campanell${n === 1 ? 'o' : 'i'}`;
+  if (!navigator.onLine) { offline = true; aggiornaNet(); msg(testo + ' · salvato sul telefono, lo invio appena torna la rete'); return; }
+  try { await rpc('imposta_campanelli', { p_civico: c.id, p_campanelli: n }); delete coda[c.id]; scrivi(K_CODA, coda); offline = false; aggiornaNet(); msg(testo + ' ✓'); }
+  catch (x) {
+    if (erroreRete(x)) { offline = true; aggiornaNet(); msg(testo + ' · salvato sul telefono, lo invio appena torna la rete'); }
+    else { delete coda[c.id]; scrivi(K_CODA, coda); fail(x); }
+  }
 }
 function openCiv(c, m) {
   const t = ter.get(c.territorio_id);
   m.bindPopup(`<div class="pop"><b>${esc(c.via)} ${esc(c.numero)}</b><div class="hint">${t ? esc(t.nome) : 'Non assegnato'} · ${c.campanelli_manuale ? 'verificato' : 'stimato'}</div>
-    <div class="row"><span class="step"><button type="button" id="pm" aria-label="Meno">−</button><input type="number" min="0" id="pc" value="${c.campanelli}" aria-label="Campanelli"><button type="button" id="pp" aria-label="Più">+</button></span><button class="btn pri" id="ps">Salva</button></div></div>`, { minWidth: 230 }).openPopup();
+    <div class="row"><span class="step"><button type="button" id="pm" aria-label="Meno">−</button><input type="number" min="0" id="pc" value="${c.campanelli}" aria-label="Campanelli"><button type="button" id="pp" aria-label="Più">+</button></span><button class="btn pri" id="ps">Salva</button></div>
+    ${admin ? `<select id="pt" aria-label="Sposta in un altro territorio"><option value="">Nessun territorio</option>${[...ter.values()].sort((a, b) => natCmp(a.nome, b.nome)).map(x => `<option value="${x.id}"${x.id === c.territorio_id ? ' selected' : ''}>${x.id === c.territorio_id ? 'Territorio: ' : 'Sposta in: '}${esc(x.nome)}</option>`).join('')}</select>` : ''}</div>`, { minWidth: 240 }).openPopup();
   setTimeout(() => {
     const i = $('pc'); if (!i) return;
     const go = () => { map.closePopup(); setCamp(c, i.value); };
     $('pm').onclick = () => { i.value = Math.max(0, (parseInt(i.value) || 0) - 1); };
     $('pp').onclick = () => { i.value = (parseInt(i.value) || 0) + 1; };
     $('ps').onclick = go; i.onkeydown = e => { if (e.key === 'Enter') go(); };
+    if ($('pt')) $('pt').onchange = async () => {
+      const v = $('pt').value ? +$('pt').value : null;
+      if (!serveRete()) { $('pt').value = c.territorio_id || ''; return; }
+      try {
+        await assegna(v, [c.id]); await loadRiepilogo(); map.closePopup(); renderAll(); salvaCopia();
+        msg(`${c.via} ${c.numero} → ${v ? ter.get(v).nome : 'nessun territorio'} ✓`);
+      } catch (x) { fail(x); }
+    };
   }, 30);
 }
 
@@ -221,7 +306,10 @@ async function apriTerritorio(id) {
   selTer = id; const t = ter.get(id);
   mostraTab('tTer');
   map.fitBounds(L.polygon(t.poligono).getBounds(), { padding: [40, 40] });
-  if (admin) { const cs = await fetchAll(() => sb.from('civici').select('*').eq('territorio_id', id).order('id')); for (const c of cs) civ.set(c.id, c); }
+  if (admin && navigator.onLine) {
+    try { const cs = await fetchAll(() => sb.from('civici').select('*').eq('territorio_id', id).order('id')); for (const c of cs) { if (coda[c.id] != null) { c.campanelli = coda[c.id]; c.campanelli_manuale = true; } civ.set(c.id, c); } salvaCopia(); }
+    catch (e) { if (!erroreRete(e)) throw e; offline = true; aggiornaNet(); }
+  }
   renderAll();
   document.querySelector('.pbody').scrollTop = 0;
   if (matchMedia('(max-width:800px)').matches) document.querySelector('.panel').scrollIntoView({ behavior: 'smooth' });
@@ -230,6 +318,7 @@ $('bBack').onclick = () => { selTer = null; renderAll(); };
 $('tb').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('tcard')) e.target.click(); });
 $('tb').addEventListener('click', async e => {
   const d = e.target.dataset;
+  if ((d.del || d.ren) && !serveRete()) return;
   try {
     if (d.del) {
       const t = ter.get(+d.del);
@@ -281,6 +370,7 @@ $('tbCiv').addEventListener('click', e => {
   setCamp(c, c.campanelli + (b.dataset.inc ? 1 : -1));
 });
 $('selAss').onchange = async () => {
+  if (!serveRete()) return;
   try { const v = $('selAss').value || null; const { error } = await sb.from('territori').update({ assegnato_a: v }).eq('id', selTer); if (error) throw error; ter.get(selTer).assegnato_a = v; renderTable(); msg('Assegnazione salvata.'); }
   catch (x) { fail(x); }
 };
@@ -347,10 +437,10 @@ function startDraw(mode) {
   map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
   if (matchMedia('(max-width:800px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-$('bCancel').onclick = () => stopDraw();
-$('bDraw').onclick = () => startDraw('ter');
-$('bArea').onclick = () => startDraw('area');
-$('bClose').onclick = () => finishDraw();
+$('bCancel').onclick = () => edit ? fineModifica() : stopDraw();
+$('bDraw').onclick = () => { if (serveRete()) startDraw('ter'); };
+$('bArea').onclick = () => { if (serveRete()) startDraw('area'); };
+$('bClose').onclick = () => edit ? salvaModifica() : finishDraw();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawMode) stopDraw(); });
 function onMapClick(e) {
   if (!drawMode) return;
@@ -384,6 +474,65 @@ async function finishDraw() {
     msg(`Creati ${parts.length} territori${eliminati ? `, eliminati ${eliminati} rimasti vuoti` : ''}.`);
   } catch (x) { fail(x); }
 }
+
+// ---------------- modifica dei confini ----------------
+let edit = null; // { t, pts, poly, maniglie }
+const vIcon = L.divIcon({ className: 'vh', iconSize: [20, 20] });
+const mIcon = L.divIcon({ className: 'mh', iconSize: [14, 14] });
+$('bEdit').onclick = () => {
+  const t = ter.get(selTer); if (!t || !serveRete()) return;
+  if (drawMode) stopDraw();
+  edit = { t, pts: t.poligono.map(p => [p[0], p[1]]), poly: null, maniglie: L.layerGroup().addTo(map) };
+  edit.poly = L.polygon(edit.pts, { color: '#ff6a3d', weight: 3, dashArray: '6 6', fillOpacity: .12, interactive: false }).addTo(map);
+  $('drawTxt').textContent = 'Trascina i punti · tocca un punto per toglierlo · trascina i punti piccoli per aggiungerne';
+  $('bClose').textContent = 'Salva'; $('bClose').disabled = false;
+  $('drawBar').classList.remove('hidden');
+  map.fitBounds(edit.poly.getBounds(), { padding: [60, 60] });
+  if (matchMedia('(max-width:800px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+  disegnaManiglie();
+};
+function disegnaManiglie() {
+  const e = edit; e.maniglie.clearLayers(); e.poly.setLatLngs(e.pts);
+  e.pts.forEach((p, i) => {
+    const m = L.marker(p, { icon: vIcon, draggable: true, keyboard: false }).addTo(e.maniglie);
+    m.on('drag', ev => { const ll = ev.target.getLatLng(); e.pts[i] = [ll.lat, ll.lng]; e.poly.setLatLngs(e.pts); });
+    m.on('dragend', disegnaManiglie);
+    m.on('click', () => { if (e.pts.length > 3) { e.pts.splice(i, 1); disegnaManiglie(); } else msg('Servono almeno 3 punti.', true); });
+    const q = e.pts[(i + 1) % e.pts.length], mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    const h = L.marker(mid, { icon: mIcon, draggable: true, keyboard: false }).addTo(e.maniglie);
+    h.on('dragstart', () => { e.pts.splice(i + 1, 0, mid); });
+    h.on('drag', ev => { const ll = ev.target.getLatLng(); e.pts[i + 1] = [ll.lat, ll.lng]; e.poly.setLatLngs(e.pts); });
+    h.on('dragend', disegnaManiglie);
+    h.on('click', () => { e.pts.splice(i + 1, 0, mid); disegnaManiglie(); });
+  });
+}
+function fineModifica() {
+  if (!edit) return;
+  map.removeLayer(edit.poly); map.removeLayer(edit.maniglie); edit = null;
+  $('drawBar').classList.add('hidden'); $('bClose').textContent = 'Chiudi';
+}
+async function salvaModifica() {
+  if (!edit || !serveRete()) return;
+  const t = edit.t, nuovo = edit.pts.slice(), vecchio = t.poligono;
+  try {
+    msg('Salvo i nuovi confini…');
+    const { error } = await sb.from('territori').update({ poligono: nuovo }).eq('id', t.id); if (error) throw error;
+    t.poligono = nuovo;
+    // civici della zona (vecchio + nuovo confine)
+    const tutti = vecchio.concat(nuovo), la = tutti.map(p => p[0]), lo = tutti.map(p => p[1]);
+    const cs = await fetchAll(bboxQuery(Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)));
+    for (const c of cs) civ.set(c.id, c);
+    const entrano = cs.filter(c => c.territorio_id !== t.id && pip(c.lat, c.lon, nuovo));
+    const escono = cs.filter(c => c.territorio_id === t.id && !pip(c.lat, c.lon, nuovo));
+    if (entrano.length) await assegna(t.id, entrano.map(c => c.id));
+    const dest = new Map(); // i civici che escono vanno al territorio vicino che li contiene, altrimenti restano liberi
+    for (const c of escono) { const altro = [...ter.values()].find(x => x.id !== t.id && pip(c.lat, c.lon, x.poligono)); const k = altro ? altro.id : null; if (!dest.has(k)) dest.set(k, []); dest.get(k).push(c.id); }
+    for (const [k, ids] of dest) await assegna(k, ids);
+    fineModifica(); await loadRiepilogo(); renderAll(); salvaCopia();
+    msg(`Confini salvati · ${entrano.length} civici entrati, ${escono.length} usciti ✓`);
+  } catch (x) { fail(x); }
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && edit) fineModifica(); });
 
 // ---------------- import civici ----------------
 async function importa(righe, fonte) {
