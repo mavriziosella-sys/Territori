@@ -92,6 +92,13 @@ drop policy if exists civici_admin on public.civici;
 create policy civici_admin on public.civici for all
   using (public.is_admin()) with check (public.is_admin());
 
+-- ---------- Accesso delle API alle tabelle (le righe restano filtrate dalle regole RLS) ----------
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.profili, public.territori, public.civici to authenticated;
+grant all on public.profili, public.territori, public.civici to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+revoke all on public.profili, public.territori, public.civici from anon;
+
 -- ---------- Funzioni chiamate dall'app ----------
 
 -- Un utente aggiorna i campanelli solo dei civici nei territori assegnati a lui.
