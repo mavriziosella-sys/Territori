@@ -51,6 +51,7 @@ body.admin .admin-only{display:block}
 body.admin tr .admin-only,body.admin td.admin-only,body.admin th.admin-only{display:table-cell}
 .login{max-width:380px;margin:12vh auto;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
 .hidden{display:none!important}
+body.aperta .solo-login{display:none!important}
 dialog{border:1px solid var(--ink);border-radius:8px;max-width:440px;width:92vw}
 details summary{cursor:pointer;font-weight:600;margin:8px 0}
 @media(min-width:801px){body{overflow:hidden}}
@@ -115,11 +116,11 @@ details summary{cursor:pointer;font-weight:600;margin:8px 0}
 
     <section id="secCiv" class="hidden">
       <h2 id="hCiv"></h2>
-      <div class="row admin-only"><select id="selAss"></select></div>
+      <div class="row admin-only solo-login"><select id="selAss"></select></div>
       <table class="civlist"><tbody id="tbCiv"></tbody></table>
     </section>
 
-    <section class="admin-only">
+    <section class="admin-only solo-login">
       <h2>Persone</h2>
       <p class="hint">Per aggiungere qualcuno: Supabase → Authentication → Users → Invite user. Poi qui gli dai il nome e il ruolo.</p>
       <table><tbody id="tbPers"></tbody></table>

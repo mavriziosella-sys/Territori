@@ -11,6 +11,17 @@ Indirizzo dell'app (dopo il passo 6): **https://mavriziosella-sys.github.io/Terr
 
 ---
 
+## Modalità attuale: senza login
+
+Per ora l'app è in **modalità aperta**: si apre senza accesso e chiunque abbia il link vede e modifica tutto.
+- Database: dopo `schema.sql` si esegue anche [`supabase/modalita_aperta.sql`](supabase/modalita_aperta.sql).
+- App: in `config.js` c'è `senzaLogin: true`.
+- Con questa modalità il passo 3 qui sotto (accesso e utenti) si salta.
+
+**Per attivare il login più avanti**: riesegui `schema.sql` nell'SQL Editor (toglie l'accesso anonimo e ripristina le regole), metti `senzaLogin: false` in `config.js` e segui il passo 3. Civici, campanelli e territori restano.
+
+---
+
 ## Messa in funzione (una volta sola, circa 20 minuti)
 
 ### 1. Crea il progetto Supabase

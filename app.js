@@ -41,12 +41,22 @@ $('fLogin').onsubmit = async e => {
 $('bLogout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
 let started = false;
-sb.auth.onAuthStateChange((_ev, session) => {
+if (CFG.senzaLogin) {
+  started = true;
+  $('bLogout').classList.add('hidden');
+  start(null).catch(fail);
+} else sb.auth.onAuthStateChange((_ev, session) => {
   if (session && !started) { started = true; start(session).catch(fail); }
   if (!session) { started = false; show('vLogin'); }
 });
 
 async function start(session) {
+  if (!session) { // modalità aperta: tutti amministratori, nessun profilo personale
+    me = { id: null, nome: 'Modalità aperta', ruolo: 'admin' }; admin = true;
+    document.body.classList.add('admin', 'aperta');
+    $('who').textContent = 'Senza login · tutti possono modificare';
+    show('vApp'); initMap(); await loadAll(); return;
+  }
   let prof = null;
   for (let i = 0; i < 5 && !prof; i++) {
     const { data } = await sb.from('profili').select('*').eq('id', session.user.id).maybeSingle();
@@ -85,7 +95,7 @@ async function loadAll() {
   ter.clear(); for (const t of ts) ter.set(t.id, t);
   await loadRiepilogo();
   if (admin) {
-    persone = await fetchAll(() => sb.from('profili').select('*').order('nome'));
+    persone = CFG.senzaLogin ? [] : await fetchAll(() => sb.from('profili').select('*').order('nome'));
     await loadView();
   } else {
     const cs = await fetchAll(() => sb.from('civici').select('*').order('id'));
