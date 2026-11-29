@@ -1,0 +1,176 @@
+-- =====================================================================
+-- Territori — schema database per Supabase
+-- Esegui tutto questo file una volta in: Supabase > SQL Editor > New query
+-- Si può rieseguire: crea solo ciò che manca e aggiorna le funzioni.
+-- =====================================================================
+
+-- ---------- Tabelle ----------
+
+create table if not exists public.profili (
+  id     uuid primary key references auth.users(id) on delete cascade,
+  nome   text not null default '',
+  email  text,
+  ruolo  text not null default 'utente' check (ruolo in ('admin','utente'))
+);
+
+create table if not exists public.territori (
+  id           bigserial primary key,
+  nome         text not null,
+  colore       text not null default '#d6127e',
+  poligono     jsonb not null,               -- [[lat,lon], ...]
+  assegnato_a  uuid references public.profili(id) on delete set null,
+  creato_il    timestamptz not null default now()
+);
+
+create table if not exists public.civici (
+  id                  bigserial primary key,
+  chiave              text not null unique,   -- "via normalizzata|numero normalizzato"
+  via                 text not null,
+  numero              text not null,
+  lat                 double precision not null,
+  lon                 double precision not null,
+  campanelli          integer not null default 1 check (campanelli >= 0),
+  campanelli_manuale  boolean not null default false,  -- true = inserito da una persona, l'aggiornamento automatico non lo tocca
+  territorio_id       bigint references public.territori(id) on delete set null,
+  fonte               text,
+  aggiornato_il       timestamptz not null default now(),
+  aggiornato_da       uuid references public.profili(id) on delete set null
+);
+
+create index if not exists civici_latlon_idx on public.civici (lat, lon);
+create index if not exists civici_territorio_idx on public.civici (territorio_id);
+
+-- ---------- Profilo creato in automatico alla registrazione ----------
+
+create or replace function public.nuovo_profilo() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profili (id, email, nome)
+  values (new.id, new.email, coalesce(split_part(new.email, '@', 1), ''))
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.nuovo_profilo();
+
+-- ---------- Funzioni di supporto ----------
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profili where id = auth.uid() and ruolo = 'admin');
+$$;
+
+-- ---------- Regole di accesso (Row Level Security) ----------
+
+alter table public.profili   enable row level security;
+alter table public.territori enable row level security;
+alter table public.civici    enable row level security;
+
+drop policy if exists profili_leggi on public.profili;
+create policy profili_leggi on public.profili for select
+  using (id = auth.uid() or public.is_admin());
+drop policy if exists profili_admin on public.profili;
+create policy profili_admin on public.profili for update
+  using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists territori_leggi on public.territori;
+create policy territori_leggi on public.territori for select
+  using (public.is_admin() or assegnato_a = auth.uid());
+drop policy if exists territori_admin on public.territori;
+create policy territori_admin on public.territori for all
+  using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists civici_leggi on public.civici;
+create policy civici_leggi on public.civici for select
+  using (
+    public.is_admin()
+    or territorio_id in (select id from public.territori where assegnato_a = auth.uid())
+  );
+drop policy if exists civici_admin on public.civici;
+create policy civici_admin on public.civici for all
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---------- Funzioni chiamate dall'app ----------
+
+-- Un utente aggiorna i campanelli solo dei civici nei territori assegnati a lui.
+create or replace function public.imposta_campanelli(p_civico bigint, p_campanelli integer)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_campanelli is null or p_campanelli < 0 then
+    raise exception 'Numero di campanelli non valido';
+  end if;
+  update public.civici c
+     set campanelli = p_campanelli, campanelli_manuale = true,
+         aggiornato_il = now(), aggiornato_da = auth.uid()
+   where c.id = p_civico
+     and (public.is_admin()
+          or c.territorio_id in (select id from public.territori where assegnato_a = auth.uid()));
+  if not found then
+    raise exception 'Civico non trovato o non autorizzato';
+  end if;
+end $$;
+
+-- L'amministratore assegna in blocco una lista di civici a un territorio (o li libera con null).
+create or replace function public.assegna_civici(p_territorio bigint, p_civici bigint[])
+returns integer language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  if not public.is_admin() then raise exception 'Solo amministratori'; end if;
+  update public.civici set territorio_id = p_territorio where id = any(p_civici);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Import/aggiornamento civici (app amministratore o job mensile con chiave di servizio).
+-- p_righe: [{"chiave","via","numero","lat","lon","campanelli","fonte"}, ...]
+-- Non sovrascrive mai campanelli inseriti a mano né il territorio già assegnato.
+create or replace function public.importa_civici(p_righe jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare nuovi integer; aggiornati integer;
+begin
+  if not (public.is_admin() or coalesce(auth.role(), '') = 'service_role') then
+    raise exception 'Solo amministratori';
+  end if;
+  with r as (
+    select distinct on (x->>'chiave')
+           x->>'chiave' as chiave, x->>'via' as via, x->>'numero' as numero,
+           (x->>'lat')::float8 as lat, (x->>'lon')::float8 as lon,
+           greatest(coalesce((x->>'campanelli')::int, 1), 0) as campanelli, x->>'fonte' as fonte
+      from jsonb_array_elements(p_righe) x
+     where x->>'chiave' is not null and x->>'lat' is not null and x->>'lon' is not null
+  ), up as (
+    insert into public.civici as c (chiave, via, numero, lat, lon, campanelli, fonte)
+    select chiave, via, numero, lat, lon, campanelli, fonte from r
+    on conflict (chiave) do update set
+      via = excluded.via, numero = excluded.numero,
+      lat = excluded.lat, lon = excluded.lon, fonte = excluded.fonte,
+      campanelli = case when c.campanelli_manuale then c.campanelli else excluded.campanelli end
+    returning (xmax = 0) as inserito
+  )
+  select count(*) filter (where inserito), count(*) filter (where not inserito)
+    into nuovi, aggiornati from up;
+  return jsonb_build_object('nuovi', nuovi, 'aggiornati', aggiornati);
+end $$;
+
+
+-- Totali per territorio (rispetta le regole di accesso di chi la chiama)
+create or replace function public.riepilogo_territori()
+returns table (territorio_id bigint, civici bigint, campanelli bigint)
+language sql stable set search_path = public as $$
+  select territorio_id, count(*), coalesce(sum(campanelli), 0)
+    from public.civici where territorio_id is not null group by territorio_id;
+$$;
+
+grant execute on function public.riepilogo_territori() to authenticated;
+revoke execute on function public.riepilogo_territori() from public, anon;
+grant execute on function public.imposta_campanelli(bigint, integer) to authenticated;
+grant execute on function public.assegna_civici(bigint, bigint[]) to authenticated;
+grant execute on function public.importa_civici(jsonb) to authenticated, service_role;
+revoke execute on function public.imposta_campanelli(bigint, integer) from public, anon;
+revoke execute on function public.assegna_civici(bigint, bigint[]) from public, anon;
+revoke execute on function public.importa_civici(jsonb) from public, anon;
+
+-- ---------- Dopo il tuo primo accesso all'app, rendi admin il tuo account ----------
+-- update public.profili set ruolo = 'admin', nome = 'Maurizio' where email = 'TUA-EMAIL@esempio.it';

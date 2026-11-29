@@ -1,0 +1,391 @@
+{
+const CFG = window.TERRITORI_CONFIG || {};
+const COLORS = ['#d6127e','#1f77b4','#2ca02c','#ff7f0e','#9467bd','#8c564b','#17becf','#bcbd22','#e377c2','#7f7f7f','#a8551b','#006d5b'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const chiave = (via, num) => norm(via) + '|' + norm(num);
+const msg = (t, err) => { $('msg').textContent = t || ''; $('msg').className = 'msg' + (err ? ' err' : ''); };
+const fail = e => { console.error(e); msg('Errore: ' + (e?.message || e), true); };
+const natCmp = (a, b) => String(a).localeCompare(String(b), 'it', { numeric: true });
+
+const show = v => { for (const id of ['vLogin', 'vSetup', 'vApp']) $(id).classList.toggle('hidden', id !== v); };
+
+if (!CFG.supabaseUrl || CFG.supabaseUrl.startsWith('INCOLLA')) { show('vSetup'); throw new Error('config mancante'); }
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+
+// ---------------- stato ----------------
+let me = null, admin = false, map = null, rend, gTer, gCiv, meMarker;
+const ter = new Map(), civ = new Map(), riep = new Map();
+let persone = [], selTer = null;
+
+async function fetchAll(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+async function rpc(name, args) { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; }
+
+// ---------------- accesso ----------------
+$('fLogin').onsubmit = async e => {
+  e.preventDefault();
+  const email = $('email').value.trim();
+  $('loginMsg').textContent = 'Invio in corso…';
+  const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
+  $('loginMsg').textContent = error ? 'Email non abilitata o errore: chiedi all\'amministratore di invitarti.' : 'Fatto: apri il link che ti è arrivato via email.';
+};
+$('bLogout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+let started = false;
+sb.auth.onAuthStateChange((_ev, session) => {
+  if (session && !started) { started = true; start(session).catch(fail); }
+  if (!session) { started = false; show('vLogin'); }
+});
+
+async function start(session) {
+  let prof = null;
+  for (let i = 0; i < 5 && !prof; i++) {
+    const { data } = await sb.from('profili').select('*').eq('id', session.user.id).maybeSingle();
+    prof = data; if (!prof) await new Promise(r => setTimeout(r, 800));
+  }
+  if (!prof) { show('vLogin'); $('loginMsg').textContent = 'Profilo non trovato: contatta l\'amministratore.'; return; }
+  me = prof; admin = me.ruolo === 'admin';
+  document.body.classList.toggle('admin', admin);
+  $('who').textContent = (me.nome || me.email) + (admin ? ' · amministratore' : '');
+  $('hTer').textContent = admin ? 'Territori' : 'I miei territori';
+  show('vApp');
+  initMap();
+  await loadAll();
+}
+
+// ---------------- mappa ----------------
+function initMap() {
+  if (map) return;
+  map = L.map('map', { preferCanvas: true }).setView(CFG.centroIniziale || [44.519, 12.279], CFG.zoomIniziale || 15);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  window.__territori = { map }; // utile per il debug dalla console
+  rend = L.canvas({ padding: .5 });
+  gTer = L.layerGroup().addTo(map); gCiv = L.layerGroup().addTo(map);
+  let t; map.on('moveend', () => { if (!admin) return; clearTimeout(t); t = setTimeout(() => loadView().catch(fail), 400); });
+  map.on('click', onMapClick);
+  map.on('dblclick', () => { if (drawMode) { verts.pop(); finishDraw(); } });
+  map.on('locationfound', e => { if (meMarker) map.removeLayer(meMarker); meMarker = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map); });
+  map.on('locationerror', () => msg('Posizione non disponibile.', true));
+}
+$('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
+$('bReload').onclick = () => loadAll().catch(fail);
+
+async function loadAll() {
+  msg('Carico…');
+  const ts = await fetchAll(() => sb.from('territori').select('*').order('id'));
+  ter.clear(); for (const t of ts) ter.set(t.id, t);
+  await loadRiepilogo();
+  if (admin) {
+    persone = await fetchAll(() => sb.from('profili').select('*').order('nome'));
+    await loadView();
+  } else {
+    const cs = await fetchAll(() => sb.from('civici').select('*').order('id'));
+    civ.clear(); for (const c of cs) civ.set(c.id, c);
+    if (ter.size) map.fitBounds(L.featureGroup([...ter.values()].map(t => L.polygon(t.poligono))).getBounds(), { padding: [20, 20] });
+  }
+  renderAll(); msg('');
+}
+async function loadRiepilogo() {
+  const r = await rpc('riepilogo_territori');
+  riep.clear(); for (const x of r || []) riep.set(x.territorio_id, { n: +x.civici, c: +x.campanelli });
+}
+function bboxQuery(s, w, n, e) {
+  return () => sb.from('civici').select('*').gte('lat', s).lte('lat', n).gte('lon', w).lte('lon', e).order('id');
+}
+async function loadView() {
+  if (!admin || map.getZoom() < 15) { if (admin && map.getZoom() < 15) msg('Avvicinati (zoom 15+) per vedere i civici.'); return; }
+  const b = map.getBounds().pad(.1);
+  const cs = await fetchAll(bboxQuery(b.getSouth(), b.getWest(), b.getNorth(), b.getEast()));
+  for (const c of cs) civ.set(c.id, c);
+  renderCiv(); renderStats(); msg('');
+}
+
+// ---------------- disegno ----------------
+const colorOf = c => ter.get(c.territorio_id)?.colore || '#13242e';
+function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); }
+function renderTer() {
+  gTer.clearLayers();
+  for (const t of ter.values()) {
+    const r = riep.get(t.id) || { n: 0, c: 0 };
+    L.polygon(t.poligono, { color: t.colore, weight: t.id === selTer ? 4 : 2, fillOpacity: .12, interactive: false }).addTo(gTer)
+      .bindTooltip(`${esc(t.nome)} · ${r.c}`, { permanent: true, direction: 'center', className: 'lbl' });
+  }
+}
+function renderCiv() {
+  gCiv.clearLayers();
+  for (const c of civ.values()) {
+    const m = L.circleMarker([c.lat, c.lon], { renderer: rend, radius: Math.min(4 + Math.sqrt(c.campanelli), 11), color: '#fff', weight: 1, fillColor: colorOf(c), fillOpacity: .95 });
+    m.bindTooltip(`${esc(c.via)} ${esc(c.numero)} — ${c.campanelli} campanell${c.campanelli === 1 ? 'o' : 'i'}`);
+    m.on('click', () => { if (!drawMode) openCiv(c, m); });
+    m.addTo(gCiv);
+  }
+}
+function renderStats() {
+  let n = 0, c = 0; for (const r of riep.values()) { n += r.n; c += r.c; }
+  $('sCiv').textContent = admin ? civ.size.toLocaleString('it') : n.toLocaleString('it');
+  $('sCamp').textContent = c.toLocaleString('it');
+  $('sTer').textContent = ter.size;
+  $('sCiv').nextElementSibling.textContent = admin ? 'civici in vista' : 'civici';
+  $('sCamp').nextElementSibling.textContent = admin ? 'camp. assegnati' : 'campanelli';
+}
+function renderTable() {
+  const list = [...ter.values()];
+  const avg = list.length ? list.reduce((s, t) => s + (riep.get(t.id)?.c || 0), 0) / list.length : 0;
+  $('tb').innerHTML = list.map(t => {
+    const r = riep.get(t.id) || { n: 0, c: 0 }, d = avg ? (r.c - avg) / avg * 100 : 0;
+    const cl = Math.abs(d) <= 5 ? 'ok' : Math.abs(d) <= 15 ? 'warn' : 'bad';
+    const chi = persone.find(p => p.id === t.assegnato_a);
+    return `<tr class="t${t.id === selTer ? ' sel' : ''}" data-id="${t.id}"><td><span class="sw" style="background:${esc(t.colore)}"></span>${esc(t.nome)}${admin && chi ? `<div class="hint">${esc(chi.nome || chi.email)}</div>` : ''}</td><td class="n">${r.n}</td><td class="n">${r.c}</td><td class="n admin-only ${cl}">${d >= 0 ? '+' : ''}${d.toFixed(0)}%</td><td class="n admin-only"><button class="x" data-ren="${t.id}" title="Rinomina">✎</button><button class="x" data-del="${t.id}" title="Elimina">✕</button></td></tr>`;
+  }).join('') || `<tr><td colspan="5" class="hint">${admin ? 'Nessun territorio ancora.' : 'Nessun territorio assegnato a te.'}</td></tr>`;
+}
+function renderPersone() {
+  if (!admin) return;
+  $('tbPers').innerHTML = persone.map(p => `<tr><td><input type="text" data-nome="${esc(p.id)}" value="${esc(p.nome)}" aria-label="Nome"><div class="hint">${esc(p.email)}</div></td><td style="width:120px"><select data-ruolo="${esc(p.id)}" aria-label="Ruolo"${p.id === me.id ? ' disabled' : ''}><option value="utente"${p.ruolo === 'utente' ? ' selected' : ''}>utente</option><option value="admin"${p.ruolo === 'admin' ? ' selected' : ''}>admin</option></select></td></tr>`).join('');
+}
+$('tbPers').addEventListener('change', async e => {
+  const d = e.target.dataset;
+  try {
+    if (d.nome) { const { error } = await sb.from('profili').update({ nome: e.target.value.trim() }).eq('id', d.nome); if (error) throw error; }
+    if (d.ruolo) { const { error } = await sb.from('profili').update({ ruolo: e.target.value }).eq('id', d.ruolo); if (error) throw error; }
+    persone = await fetchAll(() => sb.from('profili').select('*').order('nome')); renderTable(); renderCivList(); msg('Salvato.');
+  } catch (x) { fail(x); }
+});
+
+// ---------------- civici: campanelli ----------------
+async function setCamp(c, n) {
+  n = Math.max(0, parseInt(n) || 0);
+  if (n === c.campanelli) return;
+  try { await rpc('imposta_campanelli', { p_civico: c.id, p_campanelli: n }); c.campanelli = n; c.campanelli_manuale = true; await loadRiepilogo(); renderTer(); renderCiv(); renderTable(); renderStats(); msg(`${c.via} ${c.numero}: ${n} campanelli.`); }
+  catch (x) { fail(x); }
+}
+function openCiv(c, m) {
+  const t = ter.get(c.territorio_id);
+  m.bindPopup(`<div class="pop"><b>${esc(c.via)} ${esc(c.numero)}</b><br><label>Campanelli <input type="number" min="0" id="pc" value="${c.campanelli}"></label> <button id="ps">Salva</button><div class="hint">${t ? esc(t.nome) : 'Non assegnato'}${c.campanelli_manuale ? ' · verificato' : ' · stimato'}</div></div>`).openPopup();
+  setTimeout(() => { const i = $('pc'); if (!i) return; i.focus(); i.select(); const go = () => { map.closePopup(); setCamp(c, i.value); }; $('ps').onclick = go; i.onkeydown = e => { if (e.key === 'Enter') go(); }; }, 30);
+}
+
+// ---------------- territorio selezionato ----------------
+$('tb').addEventListener('click', async e => {
+  const d = e.target.dataset;
+  try {
+    if (d.del) {
+      const t = ter.get(+d.del);
+      if (!confirm(`Eliminare "${t.nome}"? I suoi civici tornano non assegnati.`)) return;
+      const { error } = await sb.from('territori').delete().eq('id', t.id); if (error) throw error;
+      if (selTer === t.id) selTer = null;
+      for (const c of civ.values()) if (c.territorio_id === t.id) c.territorio_id = null;
+      ter.delete(t.id); await loadRiepilogo(); renderAll(); return;
+    }
+    if (d.ren) {
+      const t = ter.get(+d.ren), nome = prompt('Nuovo nome', t.nome);
+      if (!nome || !nome.trim()) return;
+      const { error } = await sb.from('territori').update({ nome: nome.trim() }).eq('id', t.id); if (error) throw error;
+      t.nome = nome.trim(); renderAll(); return;
+    }
+    const tr = e.target.closest('tr.t'); if (!tr) return;
+    selTer = +tr.dataset.id; const t = ter.get(selTer);
+    map.fitBounds(L.polygon(t.poligono).getBounds(), { padding: [30, 30] });
+    if (admin) { const cs = await fetchAll(() => sb.from('civici').select('*').eq('territorio_id', selTer).order('id')); for (const c of cs) civ.set(c.id, c); }
+    renderAll();
+    if (matchMedia('(max-width:800px)').matches) $('secCiv').scrollIntoView({ behavior: 'smooth' });
+  } catch (x) { fail(x); }
+});
+function renderCivList() {
+  const t = ter.get(selTer);
+  $('secCiv').classList.toggle('hidden', !t);
+  if (!t) return;
+  const list = [...civ.values()].filter(c => c.territorio_id === t.id).sort((a, b) => natCmp(a.via, b.via) || natCmp(a.numero, b.numero));
+  $('hCiv').textContent = `${t.nome} — ${list.length} civici`;
+  if (admin) $('selAss').innerHTML = `<option value="">Non assegnato a nessuno</option>` + persone.map(p => `<option value="${esc(p.id)}"${p.id === t.assegnato_a ? ' selected' : ''}>Assegnato a ${esc(p.nome || p.email)}</option>`).join('');
+  $('tbCiv').innerHTML = list.map(c => `<tr><td>${esc(c.via)} <b>${esc(c.numero)}</b>${c.campanelli_manuale ? '' : ' <span class="hint">stimato</span>'}</td><td class="n"><input type="number" min="0" value="${c.campanelli}" data-civ="${c.id}" aria-label="Campanelli ${esc(c.via)} ${esc(c.numero)}"></td></tr>`).join('');
+}
+$('tbCiv').addEventListener('change', e => { const id = +e.target.dataset.civ; if (id) setCamp(civ.get(id), e.target.value); });
+$('selAss').onchange = async () => {
+  try { const v = $('selAss').value || null; const { error } = await sb.from('territori').update({ assegnato_a: v }).eq('id', selTer); if (error) throw error; ter.get(selTer).assegnato_a = v; renderTable(); msg('Assegnazione salvata.'); }
+  catch (x) { fail(x); }
+};
+
+// ---------------- geometria ----------------
+function pip(lat, lon, poly) { let ins = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [yi, xi] = poly[i], [yj, xj] = poly[j]; if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) ins = !ins; } return ins; }
+function hull(pts) {
+  const p = pts.map(a => [a[1], a[0]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const box = ([x, y]) => { const d = .00008; return [[y - d, x - d], [y - d, x + d], [y + d, x + d], [y + d, x - d]]; };
+  if (p.length < 3) return box(p[0]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  const h = lo.slice(0, -1).concat(up.slice(0, -1));
+  if (h.length < 3) return box(p[0]);
+  const cx = h.reduce((s, q) => s + q[0], 0) / h.length, cy = h.reduce((s, q) => s + q[1], 0) / h.length;
+  return h.map(([x, y]) => { const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1; return [y + dy / l * .00005, x + dx / l * .00007]; });
+}
+// bisezione ricorsiva lungo la direzione principale, tagliando al mediano pesato sui campanelli
+function balancedSplit(items, k) {
+  if (k <= 1 || items.length <= 1) return [items];
+  const k1 = Math.floor(k / 2), k2 = k - k1, lat0 = items[0].lat * Math.PI / 180;
+  const P = items.map(c => [c.lon * Math.cos(lat0) * 111320, c.lat * 110540, c]);
+  const W = items.reduce((s, c) => s + c.campanelli, 0);
+  let mx = 0, my = 0; for (const [x, y, c] of P) { mx += x * c.campanelli; my += y * c.campanelli; } mx /= W; my /= W;
+  let sxx = 0, syy = 0, sxy = 0; for (const [x, y, c] of P) { const dx = x - mx, dy = y - my; sxx += c.campanelli * dx * dx; syy += c.campanelli * dy * dy; sxy += c.campanelli * dx * dy; }
+  const th = .5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(th), uy = Math.sin(th);
+  P.sort((a, b) => (a[0] * ux + a[1] * uy) - (b[0] * ux + b[1] * uy));
+  const target = W * k1 / k; let acc = 0, cut = 1, best = Infinity;
+  for (let i = 0; i < P.length - 1; i++) { acc += P[i][2].campanelli; const d = Math.abs(acc - target); if (d < best) { best = d; cut = i + 1; } }
+  return balancedSplit(P.slice(0, cut).map(p => p[2]), k1).concat(balancedSplit(P.slice(cut).map(p => p[2]), k2));
+}
+async function civiciInPoly(poly) {
+  const lats = poly.map(p => p[0]), lons = poly.map(p => p[1]);
+  const cs = await fetchAll(bboxQuery(Math.min(...lats), Math.min(...lons), Math.max(...lats), Math.max(...lons)));
+  for (const c of cs) civ.set(c.id, c);
+  return cs.filter(c => pip(c.lat, c.lon, poly));
+}
+async function assegna(terId, ids) {
+  for (let i = 0; i < ids.length; i += 5000) await rpc('assegna_civici', { p_territorio: terId, p_civici: ids.slice(i, i + 5000) });
+  for (const id of ids) { const c = civ.get(id); if (c) c.territorio_id = terId; }
+}
+async function nuovoTerritorio(poligono, nome) {
+  const colore = COLORS[ter.size % COLORS.length];
+  const { data, error } = await sb.from('territori').insert({ nome: nome || 'Nuovo territorio', colore, poligono }).select().single();
+  if (error) throw error;
+  if (!nome) { const n = `Territorio ${data.id}`; await sb.from('territori').update({ nome: n }).eq('id', data.id); data.nome = n; }
+  ter.set(data.id, data); return data;
+}
+
+// ---------------- modalità disegno ----------------
+let drawMode = null, verts = [], tmp = null;
+function stopDraw() {
+  drawMode = null; verts = []; if (tmp) { map.removeLayer(tmp); tmp = null; }
+  for (const b of ['bDraw', 'bArea']) $(b).classList.remove('on');
+  $('bDraw').textContent = 'Disegna territorio'; $('bArea').textContent = "Disegna l'area da dividere";
+  $('bClose').disabled = true; map.doubleClickZoom.enable(); map.getContainer().style.cursor = '';
+}
+function startDraw(mode) {
+  if (drawMode) { const same = drawMode === mode; stopDraw(); if (same) return; }
+  drawMode = mode; verts = [];
+  const b = mode === 'ter' ? $('bDraw') : $('bArea'); b.classList.add('on'); b.textContent = 'Annulla disegno';
+  map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
+  msg(mode === 'ter' ? 'Clicca i vertici del nuovo territorio.' : "Clicca i vertici dell'area da dividere; poi doppio clic.");
+}
+$('bDraw').onclick = () => startDraw('ter');
+$('bArea').onclick = () => startDraw('area');
+$('bClose').onclick = () => finishDraw();
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawMode) stopDraw(); });
+function onMapClick(e) {
+  if (!drawMode) return;
+  verts.push([e.latlng.lat, e.latlng.lng]);
+  if (tmp) map.removeLayer(tmp);
+  tmp = L.polygon(verts, { color: '#d6127e', dashArray: '5 5', fillOpacity: .08 }).addTo(map);
+  $('bClose').disabled = verts.length < 3;
+}
+async function finishDraw() {
+  if (verts.length < 3) { msg('Servono almeno 3 vertici.', true); return; }
+  const poly = verts.slice(), mode = drawMode; stopDraw();
+  try {
+    msg('Elaboro…');
+    const dentro = await civiciInPoly(poly);
+    if (mode === 'ter') {
+      const t = await nuovoTerritorio(poly);
+      await assegna(t.id, dentro.map(c => c.id));
+      selTer = t.id; await loadRiepilogo(); renderAll(); msg(`${t.nome}: ${dentro.length} civici.`); return;
+    }
+    const k = Math.max(1, Math.min(200, parseInt($('nK').value) || 1)), scope = $('scope').value;
+    const items = dentro.filter(c => c.campanelli > 0 && (scope === 'all' || !c.territorio_id));
+    if (items.length < k) { msg(`Nell'area ci sono solo ${items.length} civici utilizzabili.`, true); return; }
+    const vecchi = new Set(items.map(c => c.territorio_id).filter(Boolean));
+    const parts = balancedSplit(items, k);
+    for (const p of parts) { const t = await nuovoTerritorio(hull(p.map(c => [c.lat, c.lon]))); await assegna(t.id, p.map(c => c.id)); }
+    await loadRiepilogo();
+    let eliminati = 0;
+    for (const id of vecchi) if (!riep.has(id)) { const { error } = await sb.from('territori').delete().eq('id', id); if (!error) { ter.delete(id); eliminati++; } }
+    selTer = null; renderAll();
+    msg(`Creati ${parts.length} territori${eliminati ? `, eliminati ${eliminati} rimasti vuoti` : ''}.`);
+  } catch (x) { fail(x); }
+}
+
+// ---------------- import civici ----------------
+async function importa(righe, fonte) {
+  let nuovi = 0, agg = 0;
+  for (let i = 0; i < righe.length; i += 2000) {
+    const r = await rpc('importa_civici', { p_righe: righe.slice(i, i + 2000) });
+    nuovi += r.nuovi; agg += r.aggiornati;
+    msg(`${fonte}: ${Math.min(i + 2000, righe.length)}/${righe.length}…`);
+  }
+  // i civici nuovi che cadono in un territorio esistente vengono assegnati
+  const liberi = (await civiciInPoly(boundsPoly(righe))).filter(c => !c.territorio_id);
+  for (const t of ter.values()) { const ids = liberi.filter(c => !c.territorio_id && pip(c.lat, c.lon, t.poligono)).map(c => c.id); if (ids.length) await assegna(t.id, ids); }
+  await loadRiepilogo(); renderAll();
+  msg(`${fonte}: ${nuovi} civici nuovi, ${agg} aggiornati.`);
+}
+function boundsPoly(rows) { const la = rows.map(r => r.lat), lo = rows.map(r => r.lon); const s = Math.min(...la), n = Math.max(...la), w = Math.min(...lo), e = Math.max(...lo); return [[s, w], [s, e], [n, e], [n, w]]; }
+
+$('bOsm').onclick = async () => {
+  if (map.getZoom() < 14) { msg('Avvicinati (zoom 14+) prima di importare.', true); return; }
+  const b = map.getBounds(), bb = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(5)).join(',');
+  const q = `[out:json][timeout:90];(node["addr:housenumber"](${bb});way["addr:housenumber"](${bb});relation["addr:housenumber"](${bb}););out center tags;`;
+  $('bOsm').disabled = true; msg('Scarico da OpenStreetMap…');
+  try {
+    let j = null;
+    for (const ep of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+      try { const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }); if (r.ok) { j = await r.json(); break; } } catch (e) {}
+    }
+    if (!j) throw new Error('OpenStreetMap non risponde, riprova tra poco');
+    const righe = j.elements.map(e => {
+      const t = e.tags || {}, lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
+      if (lat == null || !t['addr:housenumber']) return null;
+      const via = t['addr:street'] || t['addr:place'] || '(via sconosciuta)', num = t['addr:housenumber'], fl = parseInt(t['building:flats']);
+      return { chiave: chiave(via, num), via, numero: num, lat, lon, campanelli: fl > 0 ? fl : 1, fonte: `OSM ${e.type}/${e.id}` };
+    }).filter(Boolean);
+    if (!righe.length) { msg('Nessun civico su OSM in questa zona.'); return; }
+    await importa(righe, 'OSM');
+  } catch (x) { fail(x); } finally { $('bOsm').disabled = false; }
+};
+
+function parseCSV(txt) {
+  const first = txt.split(/\r?\n/)[0]; const d = [';', ',', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+    else if (ch === '"') q = true; else if (ch === d) { row.push(f); f = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(f); f = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
+    else f += ch;
+  }
+  row.push(f); if (row.some(x => x !== '')) rows.push(row); return rows;
+}
+$('fCsv').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return; const rows = parseCSV(await file.text()); e.target.value = '';
+  if (rows.length < 2) { msg('CSV vuoto.', true); return; }
+  const H = rows[0].map(h => h.trim()), guess = re => H.findIndex(h => re.test(h));
+  const fields = [['via', 'Via / odonimo', /odonimo|denominaz|^via$|strada|street/i], ['num', 'Numero civico', /civico|numero|^num|housenumber/i], ['esp', 'Esponente (bis, A…)', /esponente|barrato|suffix/i], ['lat', 'Latitudine', /lat|coord_?y|^y$/i], ['lon', 'Longitudine', /lon|lng|coord_?x|^x$/i], ['camp', 'Campanelli (facoltativo)', /campanel|interni|flats|unita/i]];
+  const opts = sel => '<option value="-1">—</option>' + H.map((h, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h)}</option>`).join('');
+  $('dlgBody').innerHTML = fields.map(([k, l, re]) => `<div class="row"><label for="m_${k}" style="flex:0 0 46%">${l}</label><select id="m_${k}">${opts(guess(re))}</select></div>`).join('') + `<p class="hint">${rows.length - 1} righe. Coordinate in gradi decimali (WGS84).</p>`;
+  $('dlg').showModal();
+  $('dlg').onclose = async () => {
+    if ($('dlg').returnValue !== 'ok') return;
+    const m = {}; for (const [k] of fields) m[k] = +$('m_' + k).value;
+    if (m.lat < 0 || m.lon < 0 || m.num < 0) { msg('Servono almeno numero civico, latitudine e longitudine.', true); return; }
+    const fnum = v => parseFloat(String(v).replace(',', '.'));
+    const righe = [];
+    for (const r of rows.slice(1)) {
+      const lat = fnum(r[m.lat]), lon = fnum(r[m.lon]); if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+      const via = m.via >= 0 ? String(r[m.via] || '').trim() : '(via)';
+      const num = String(r[m.num] || '').trim() + (m.esp >= 0 && String(r[m.esp] || '').trim() ? '/' + String(r[m.esp]).trim() : '');
+      if (!num) continue;
+      const cp = m.camp >= 0 ? parseInt(r[m.camp]) : NaN;
+      righe.push({ chiave: chiave(via, num), via, numero: num, lat, lon, campanelli: cp > 0 ? cp : 1, fonte: 'CSV ' + file.name });
+    }
+    if (!righe.length) { msg('Nessuna riga valida: controlla le colonne delle coordinate.', true); return; }
+    try { await importa(righe, 'CSV'); map.fitBounds(L.latLngBounds(righe.map(r => [r.lat, r.lon]))); } catch (x) { fail(x); }
+  };
+};
+}

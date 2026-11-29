@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#13242e">
+<title>Territori</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+:root{--bg:#fbfbf2;--ink:#13242e;--mute:#5b6b73;--line:#d9d6c8;--brown:#a8551b;--mag:#d6127e;--panel:#fffffa}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.app{display:grid;grid-template-columns:380px 1fr;height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:16px 16px 48px}
+#map{height:100vh}
+h1{font-size:24px;line-height:1.1;margin:0 0 2px;font-weight:800}
+h2{font-size:13px;margin:20px 0 8px;color:var(--brown);font-weight:700}
+.sub{color:var(--mute);font-size:13px;margin:0}
+button,select,input{font:inherit;font-size:16px}
+button{min-height:40px;padding:6px 12px;border:1px solid var(--ink);background:#fff;color:var(--ink);border-radius:6px;cursor:pointer}
+button.pri{background:var(--ink);color:#fff}
+button.on{background:var(--mag);border-color:var(--mag);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--mag);outline-offset:1px}
+input[type=number],input[type=text],input[type=email],select{min-height:40px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.row>*{flex:1 1 auto}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.top button{flex:none;min-height:32px;font-size:13px;padding:2px 10px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 4px}
+.stat{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff}
+.stat b{display:block;font-size:22px;line-height:1.1}
+.stat span{font-size:12px;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+td.n,th.n{text-align:right;white-space:nowrap}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+tr.t{cursor:pointer}tr.t:hover,tr.t.sel{background:#f3f1e6}
+.x{border:0;background:none;min-height:30px;padding:0 5px;color:var(--mute)}
+.msg{font-size:13px;color:var(--mute);min-height:18px;margin-top:6px}
+.msg.err{color:#b3261e}
+.hint{font-size:12px;color:var(--mute);margin:4px 0}
+.ok{color:#1f6f43}.warn{color:var(--brown)}.bad{color:#b3261e}
+.lbl{background:rgba(255,255,250,.92);border:1px solid var(--ink);border-radius:4px;font:700 12px/1.2 system-ui;padding:2px 5px;box-shadow:none;color:var(--ink)}
+.lbl:before{display:none}
+.pop input{width:90px}
+.civlist td input{width:72px;min-height:36px;text-align:right}
+.admin-only{display:none}
+body.admin .admin-only{display:block}
+body.admin tr .admin-only,body.admin td.admin-only,body.admin th.admin-only{display:table-cell}
+.login{max-width:380px;margin:12vh auto;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.hidden{display:none!important}
+dialog{border:1px solid var(--ink);border-radius:8px;max-width:440px;width:92vw}
+details summary{cursor:pointer;font-weight:600;margin:8px 0}
+@media(min-width:801px){body{overflow:hidden}}
+@media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:auto;height:auto}#map{height:60vh;order:-1}aside{border:0;overflow:visible}}
+</style>
+</head>
+<body>
+
+<div class="login hidden" id="vLogin">
+  <h1>Territori</h1>
+  <p class="sub">Accedi con la tua email: ti arriva un link per entrare.</p>
+  <form id="fLogin">
+    <div class="row"><input type="email" id="email" required placeholder="nome@esempio.it" autocomplete="email"></div>
+    <div class="row"><button class="pri" type="submit">Mandami il link</button></div>
+  </form>
+  <div class="msg" id="loginMsg"></div>
+</div>
+
+<div class="login hidden" id="vSetup">
+  <h1>Configurazione mancante</h1>
+  <p>Apri <code>config.js</code> e incolla Project URL e chiave anon di Supabase. Trovi i passaggi nel README del repository.</p>
+</div>
+
+<div class="app hidden" id="vApp">
+  <aside>
+    <div class="top">
+      <div><h1>Territori</h1><p class="sub" id="who"></p></div>
+      <button id="bLogout">Esci</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="sCiv">0</b><span>civici</span></div>
+      <div class="stat"><b id="sCamp">0</b><span>campanelli</span></div>
+      <div class="stat"><b id="sTer">0</b><span>territori</span></div>
+    </div>
+    <div class="row"><button id="bLoc">Dove sono</button><button id="bReload">Aggiorna</button></div>
+    <div class="msg" id="msg"></div>
+
+    <section class="admin-only">
+      <h2>Civici sulla mappa</h2>
+      <p class="hint">Avvicinandoti (zoom 15+) i civici della zona si caricano da soli.</p>
+      <details>
+        <summary>Importa civici</summary>
+        <div class="row"><button id="bOsm">Importa da OpenStreetMap la zona visibile</button></div>
+        <div class="row"><label class="hint" for="fCsv">CSV (es. ANNCSU, coordinate in gradi decimali)</label><input type="file" id="fCsv" accept=".csv,.txt"></div>
+      </details>
+
+      <h2>Disegna a mano</h2>
+      <div class="row"><button id="bDraw">Disegna territorio</button><button id="bClose" disabled>Chiudi poligono</button></div>
+      <p class="hint">Clicca i vertici sulla mappa, doppio clic o “Chiudi” per finire, Esc per annullare. I civici dentro passano al nuovo territorio.</p>
+
+      <h2>Divisione automatica</h2>
+      <div class="row">
+        <label for="nK" class="hint" style="flex:0 0 auto">Territori</label><input type="number" id="nK" min="1" max="200" value="6" style="flex:0 0 80px">
+        <select id="scope"><option value="free">solo civici non assegnati</option><option value="all">tutti i civici dell'area</option></select>
+      </div>
+      <div class="row"><button class="pri" id="bArea">Disegna l'area da dividere</button></div>
+      <p class="hint">Disegna il contorno della zona: viene tagliata in parti compatte con lo stesso totale di campanelli. Con “tutti” i territori rimasti vuoti vengono eliminati.</p>
+    </section>
+
+    <h2 id="hTer">Territori</h2>
+    <table><thead><tr><th>Nome</th><th class="n">Civici</th><th class="n">Camp.</th><th class="n admin-only">Scarto</th><th class="admin-only"></th></tr></thead><tbody id="tb"></tbody></table>
+
+    <section id="secCiv" class="hidden">
+      <h2 id="hCiv"></h2>
+      <div class="row admin-only"><select id="selAss"></select></div>
+      <table class="civlist"><tbody id="tbCiv"></tbody></table>
+    </section>
+
+    <section class="admin-only">
+      <h2>Persone</h2>
+      <p class="hint">Per aggiungere qualcuno: Supabase → Authentication → Users → Invite user. Poi qui gli dai il nome e il ruolo.</p>
+      <table><tbody id="tbPers"></tbody></table>
+    </section>
+  </aside>
+  <div id="map"></div>
+</div>
+
+<dialog id="dlg"><form method="dialog"><h2 style="margin-top:0">Colonne del CSV</h2><div id="dlgBody"></div><div class="row"><button value="cancel">Annulla</button><button class="pri" value="ok">Importa</button></div></form></dialog>
+
+<script src="config.js"></script>
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

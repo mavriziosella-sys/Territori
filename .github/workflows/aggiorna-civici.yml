@@ -1,0 +1,22 @@
+name: Aggiorna civici
+
+on:
+  schedule:
+    - cron: '17 3 1 * *'   # il giorno 1 di ogni mese, alle 03:17 UTC
+  workflow_dispatch: {}      # avvio manuale da Actions > Aggiorna civici > Run workflow
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Scarica da OpenStreetMap e carica su Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          COMUNE: ${{ vars.COMUNE }}
+        run: python scripts/aggiorna_civici.py

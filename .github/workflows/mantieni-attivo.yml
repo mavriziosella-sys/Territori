@@ -1,0 +1,22 @@
+name: Mantieni attivo Supabase
+
+# Il piano gratuito di Supabase mette in pausa i progetti inattivi per una settimana.
+# Una lettura leggera due volte a settimana evita la pausa.
+on:
+  schedule:
+    - cron: '41 6 * * 1,4'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Lettura di prova
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          curl -fsS "$SUPABASE_URL/rest/v1/territori?select=id&limit=1" \
+            -H "apikey: $SUPABASE_SERVICE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" > /dev/null
+          echo "Supabase attivo"

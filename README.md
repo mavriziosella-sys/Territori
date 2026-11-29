@@ -1,0 +1,80 @@
+# Territori
+
+Web app per il censimento dei civici e dei campanelli e per la divisione in territori, con mappa interattiva.
+
+- **Amministratore**: importa i civici, disegna i territori a mano o li fa dividere in automatico con lo stesso numero di campanelli, assegna ogni territorio a una persona.
+- **Utente**: vede solo i territori assegnati a lui e aggiorna il numero di campanelli, da PC o da telefono.
+- **Dati**: Supabase (database + login). Si salva solo il numero di campanelli per civico, nessun nome.
+- **Aggiornamento automatico**: il giorno 1 di ogni mese GitHub scarica i civici di Ravenna da OpenStreetMap e li aggiorna. I campanelli inseriti a mano e i territori non vengono toccati.
+
+Indirizzo dell'app (dopo il passo 6): **https://mavriziosella-sys.github.io/Territori/**
+
+---
+
+## Messa in funzione (una volta sola, circa 20 minuti)
+
+### 1. Crea il progetto Supabase
+1. Vai su https://supabase.com e accedi (puoi usare lo stesso account GitHub).
+2. **New project** → nome `territori`, regione **Central EU (Frankfurt)**, scegli una password del database e conservala.
+3. Attendi un paio di minuti che il progetto sia pronto.
+
+### 2. Crea il database
+1. Nel menu a sinistra: **SQL Editor** → **New query**.
+2. Copia tutto il contenuto di [`supabase/schema.sql`](supabase/schema.sql), incollalo e premi **Run**.
+
+### 3. Configura l'accesso
+1. **Authentication → Sign In / Providers**: lascia attivo **Email** e **disattiva** “Allow new users to sign up”. Così entra solo chi inviti tu.
+2. **Authentication → URL Configuration**:
+   - Site URL: `https://mavriziosella-sys.github.io/Territori/`
+   - Redirect URLs: aggiungi `https://mavriziosella-sys.github.io/Territori/`
+3. **Authentication → Users → Add user → Send invitation**: inserisci la tua email.
+4. Apri l'email d'invito e clicca il link (crea il tuo profilo).
+5. Torna in **SQL Editor** e rendi admin il tuo account:
+   ```sql
+   update public.profili set ruolo = 'admin', nome = 'Maurizio' where email = 'TUA-EMAIL';
+   ```
+
+### 4. Collega l'app a Supabase
+1. In Supabase: **Project Settings → API** (o **Data API**). Copia **Project URL** e la chiave **anon public**.
+2. Su GitHub apri [`config.js`](config.js) → icona matita → sostituisci `INCOLLA_QUI_PROJECT_URL` e `INCOLLA_QUI_ANON_KEY` → **Commit changes**.
+
+La chiave *anon* può stare in un repository pubblico: i dati sono protetti dalle regole del database.
+
+### 5. Collega l'aggiornamento mensile
+Su GitHub: **Settings → Secrets and variables → Actions → New repository secret**:
+- `SUPABASE_URL` = il Project URL
+- `SUPABASE_SERVICE_KEY` = la chiave **service_role** (in Supabase, stessa pagina API)
+
+⚠️ La chiave *service_role* dà accesso completo: va **solo** nei secret di GitHub, mai in `config.js` né altrove.
+
+Poi carica subito i civici: **Actions → Aggiorna civici → Run workflow**. In pochi minuti il database contiene tutti i civici di Ravenna presenti su OpenStreetMap.
+
+Per un altro comune: **Settings → Secrets and variables → Actions → Variables → New variable** `COMUNE` = nome esatto del comune.
+
+### 6. Pubblica la pagina
+**Settings → Pages** → Source: *Deploy from a branch* → Branch `main`, cartella `/ (root)` → **Save**. Dopo un minuto l'app è online all'indirizzo sopra.
+
+---
+
+## Uso
+
+**Invitare una persona**: Supabase → Authentication → Users → Invite user. Al primo accesso compare nella sezione *Persone* dell'app, dove le dai un nome.
+
+**Creare i territori (admin)**
+- *Disegna territorio*: clicchi i vertici sulla mappa, doppio clic per chiudere.
+- *Divisione automatica*: imposti quanti territori vuoi, premi *Disegna l'area da dividere* e tracci il contorno della zona (es. tutta Marina Romea). L'app la taglia in parti compatte con lo stesso numero di campanelli. La colonna *Scarto* mostra quanto ogni territorio si discosta dalla media.
+- Cliccando un territorio nella tabella vedi l'elenco dei civici e lo assegni a una persona.
+
+**Censire i campanelli**: si clicca un civico sulla mappa oppure si usa l'elenco del territorio e si scrive il numero. I civici con la scritta *stimato* hanno ancora il valore automatico (1, o il numero di appartamenti se presente su OpenStreetMap).
+
+**Altre fonti di civici**: *Importa civici → CSV* accetta l'estratto ANNCSU o qualsiasi CSV con via, numero, latitudine e longitudine in gradi decimali.
+
+---
+
+## Note tecniche
+- `index.html` + `app.js`: app statica (Leaflet, supabase-js; librerie in `vendor/`, nessun CDN).
+- `supabase/schema.sql`: tabelle `profili`, `territori`, `civici`, regole RLS e funzioni `imposta_campanelli`, `assegna_civici`, `importa_civici`, `riepilogo_territori`. Si può rieseguire.
+- `scripts/aggiorna_civici.py`: aggiornamento da Overpass (solo libreria standard Python).
+- `.github/workflows/mantieni-attivo.yml`: due letture a settimana per evitare la pausa dei progetti gratuiti Supabase.
+- I civici non vengono mai cancellati in automatico: un civico sparito da OSM resta nel database.
+- Le email di accesso usano il server di posta di Supabase, che sul piano gratuito ha un limite basso di invii orari. Se serve si collega un SMTP proprio in Authentication → Emails.
