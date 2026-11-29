@@ -55,6 +55,21 @@ body.aperta .solo-login{display:none!important}
 dialog{border:1px solid var(--ink);border-radius:8px;max-width:440px;width:92vw}
 details summary{cursor:pointer;font-weight:600;margin:8px 0}
 @media(min-width:801px){body{overflow:hidden}}
+#printArea{position:absolute;left:-10000px;top:0;width:720px;background:#fff;color:#000}
+#pMap{width:720px;height:420px;border:1px solid #999;margin:8px 0 14px}
+#pList{column-count:2;column-gap:24px;font-size:12px}
+.pVia{break-inside:avoid;margin:0 0 10px}
+.pVia h3{font-size:13px;margin:0 0 3px;border-bottom:1.5px solid #000;padding-bottom:2px}
+.pVia table{font-size:12px}.pVia td,.pVia th{padding:2px 4px;border-bottom:1px solid #ccc}
+.pVia .box{display:inline-block;width:12px;height:12px;border:1px solid #000;vertical-align:-2px}
+@media print{
+  @page{size:A4;margin:12mm}
+  body{overflow:visible!important;height:auto;background:#fff}
+  .app,.login,dialog{display:none!important}
+  #printArea{position:static;width:auto}
+  #pMap{width:100%}
+  .pVia h3,.pVia td{color:#000}
+}
 @media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:auto;height:auto}#map{height:60vh;order:-1}aside{border:0;overflow:visible}}
 </style>
 </head>
@@ -116,6 +131,7 @@ details summary{cursor:pointer;font-weight:600;margin:8px 0}
 
     <section id="secCiv" class="hidden">
       <h2 id="hCiv"></h2>
+      <div class="row"><button id="bPrint">Stampa / PDF</button><button id="bCsv">Esporta per Excel</button></div>
       <div class="row admin-only solo-login"><select id="selAss"></select></div>
       <table class="civlist"><tbody id="tbCiv"></tbody></table>
     </section>
@@ -127,6 +143,13 @@ details summary{cursor:pointer;font-weight:600;margin:8px 0}
     </section>
   </aside>
   <div id="map"></div>
+</div>
+
+<div id="printArea" aria-hidden="true">
+  <h1 id="pTitle"></h1>
+  <p class="sub" id="pSub"></p>
+  <div id="pMap"></div>
+  <div id="pList"></div>
 </div>
 
 <dialog id="dlg"><form method="dialog"><h2 style="margin-top:0">Colonne del CSV</h2><div id="dlgBody"></div><div class="row"><button value="cancel">Annulla</button><button class="pri" value="ok">Importa</button></div></form></dialog>

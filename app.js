@@ -398,4 +398,40 @@ $('fCsv').onchange = async e => {
     try { await importa(righe, 'CSV'); map.fitBounds(L.latLngBounds(righe.map(r => [r.lat, r.lon]))); } catch (x) { fail(x); }
   };
 };
+
+// ---------------- stampa ed esportazione del territorio selezionato ----------------
+function civiciDel(t) {
+  return [...civ.values()].filter(c => c.territorio_id === t.id).sort((a, b) => natCmp(a.via, b.via) || natCmp(a.numero, b.numero));
+}
+const nomeFile = s => s.replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '') || 'territorio';
+$('bCsv').onclick = () => {
+  const t = ter.get(selTer); if (!t) return;
+  const q = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const righe = [['Territorio', 'Via', 'Civico', 'Campanelli', 'Stato', 'Latitudine', 'Longitudine']]
+    .concat(civiciDel(t).map(c => [t.nome, c.via, c.numero, c.campanelli, c.campanelli_manuale ? 'verificato' : 'stimato', String(c.lat).replace('.', ','), String(c.lon).replace('.', ',')]));
+  const blob = new Blob(['\ufeff' + righe.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeFile(t.nome) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+let pMap = null, pLayer = null, pTiles = null;
+$('bPrint').onclick = () => {
+  const t = ter.get(selTer); if (!t) return;
+  const list = civiciDel(t), tot = list.reduce((s, c) => s + c.campanelli, 0);
+  const chi = persone.find(p => p.id === t.assegnato_a);
+  $('pTitle').textContent = t.nome;
+  $('pSub').textContent = `${list.length} civici · ${tot} campanelli${chi ? ' · ' + (chi.nome || chi.email) : ''} · stampato il ${new Date().toLocaleDateString('it')}`;
+  const vie = new Map(); for (const c of list) { if (!vie.has(c.via)) vie.set(c.via, []); vie.get(c.via).push(c); }
+  $('pList').innerHTML = [...vie].map(([via, cs]) => `<div class="pVia"><h3>${esc(via)} <span style="font-weight:400">(${cs.length})</span></h3><table><thead><tr><th>N.</th><th class="n">Camp.</th><th>Fatto</th><th style="width:55%">Note</th></tr></thead><tbody>${cs.map(c => `<tr><td><b>${esc(c.numero)}</b></td><td class="n">${c.campanelli}${c.campanelli_manuale ? '' : '*'}</td><td><span class="box"></span></td><td></td></tr>`).join('')}</tbody></table></div>`).join('') + '<p class="hint">* campanelli stimati, non ancora verificati</p>';
+  if (!pMap) {
+    pMap = L.map('pMap', { zoomControl: false, attributionControl: true, preferCanvas: true });
+    pTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pMap);
+  }
+  if (pLayer) pMap.removeLayer(pLayer);
+  pLayer = L.featureGroup([L.polygon(t.poligono, { color: t.colore, weight: 3, fillOpacity: .08 })]
+    .concat(list.map(c => L.circleMarker([c.lat, c.lon], { radius: 3, color: t.colore, weight: 1, fillOpacity: 1 })))).addTo(pMap);
+  pMap.invalidateSize(); pMap.fitBounds(pLayer.getBounds(), { padding: [15, 15] });
+  msg('Preparo la stampa…');
+  let fatto = false; const vai = () => { if (fatto) return; fatto = true; msg(''); window.print(); };
+  pTiles.once('load', () => setTimeout(vai, 300)); setTimeout(vai, 3000);
+};
 }
