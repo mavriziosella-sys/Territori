@@ -1,8 +1,8 @@
 {
 const CFG = window.TERRITORI_CONFIG || {};
 const COLORS = ['#e8505b','#2f80ed','#27ae60','#f2994a','#9b51e0','#00a3a3','#eb5fa4','#c9a227','#4c6ef5','#8d6e63','#16a085','#d35400'];
-const TILES = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-const TILES_ATTR = '© OpenStreetMap © CARTO';
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILES_ATTR = '© OpenStreetMap';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -91,7 +91,7 @@ for (const b of document.querySelectorAll('.tab')) b.onclick = () => mostraTab(b
 function initMap() {
   if (map) return;
   map = L.map('map', { preferCanvas: true }).setView(CFG.centroIniziale || [44.519, 12.279], CFG.zoomIniziale || 15);
-  L.tileLayer(TILES, { maxZoom: 20, subdomains: 'abcd', attribution: TILES_ATTR }).addTo(map);
+  L.tileLayer(TILES, { maxZoom: 20, maxNativeZoom: 19, className: 'tiles', attribution: TILES_ATTR }).addTo(map);
   map.zoomControl.setPosition('bottomright');
   window.__territori = { map }; // utile per il debug dalla console
   rend = L.canvas({ padding: .5 });
@@ -487,7 +487,7 @@ $('bPrint').onclick = () => {
   $('pList').innerHTML = [...vie].map(([via, cs]) => `<div class="pVia"><h3>${esc(via)} <span style="font-weight:400">(${cs.length})</span></h3><table><thead><tr><th>N.</th><th class="n">Camp.</th><th>Fatto</th><th style="width:55%">Note</th></tr></thead><tbody>${cs.map(c => `<tr><td><b>${esc(c.numero)}</b></td><td class="n">${c.campanelli}${c.campanelli_manuale ? '' : '*'}</td><td><span class="box"></span></td><td></td></tr>`).join('')}</tbody></table></div>`).join('') + '<p class="hint">* campanelli stimati, non ancora verificati</p>';
   if (!pMap) {
     pMap = L.map('pMap', { zoomControl: false, attributionControl: true, preferCanvas: true });
-    pTiles = L.tileLayer(TILES, { maxZoom: 20, subdomains: 'abcd', attribution: TILES_ATTR }).addTo(pMap);
+    pTiles = L.tileLayer(TILES, { maxZoom: 20, maxNativeZoom: 19, attribution: TILES_ATTR }).addTo(pMap);
   }
   if (pLayer) pMap.removeLayer(pLayer);
   pLayer = L.featureGroup([L.polygon(t.poligono, { color: t.colore, weight: 3, fillOpacity: .08 })]
