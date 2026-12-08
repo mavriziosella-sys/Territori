@@ -8,7 +8,7 @@ on:
 jobs:
   aggiorna:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -21,4 +21,5 @@ jobs:
           COMUNE: ${{ vars.COMUNE }}
           COMUNE_ISTAT: ${{ vars.COMUNE_ISTAT }}
           ANNCSU_REGIONE: ${{ vars.ANNCSU_REGIONE }}
+          STIMA_CAMPANELLI: ${{ vars.STIMA_CAMPANELLI }}
         run: python scripts/aggiorna_civici.py

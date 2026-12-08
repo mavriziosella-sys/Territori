@@ -14,21 +14,27 @@ I civici nuovi che cadono dentro un territorio esistente vengono assegnati a que
 
 Variabili d'ambiente: SUPABASE_URL, SUPABASE_SERVICE_KEY (obbligatorie);
 COMUNE (nome per OSM, default Ravenna), COMUNE_ISTAT (default 039014),
-ANNCSU_REGIONE (codice file regionale, default EMIL).
+ANNCSU_REGIONE (codice file regionale, default EMIL),
+STIMA_CAMPANELLI (abitazioni | famiglie | nessuna, default abitazioni: stima dai dati Istat
+per sezione di censimento in dati/sezioni_<istat>.json, vedi stima_campanelli.py).
 Solo libreria standard: nessuna dipendenza da installare.
 """
 import csv
+import sys
 import io
 import json
 import math
 import os
 import zipfile
+from pathlib import Path
 import re
-import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stima_campanelli import carica_sezioni, scarica_edifici, stima  # noqa: E402
 
 ANNCSU_URL = "https://anncsu.open.agenziaentrate.gov.it/age-inspire/opendata/anncsu/getds.php?INDIR_{}"
 PREPOSIZIONI = {"di", "del", "dello", "della", "dei", "degli", "delle", "da", "dal", "dalla", "dai", "dalle",
@@ -246,6 +252,26 @@ def main():
     print(f"Da caricare: {len(anncsu)} ANNCSU + {len(osm_extra)} solo OSM")
     if len(righe) < 100:
         raise SystemExit("Troppo pochi civici: probabile errore delle fonti, non aggiorno nulla")
+
+    # stima iniziale dei campanelli da Istat (abitazioni per sezione) + edifici OSM
+    base = (os.environ.get("STIMA_CAMPANELLI") or "abitazioni").lower()
+    percorso = Path(__file__).resolve().parent.parent / "dati" / f"sezioni_{istat}.json"
+    if base != "nessuna" and percorso.exists():
+        sezioni, griglia = carica_sezioni(percorso)
+        edifici = None
+        try:
+            print("Scarico gli edifici da OpenStreetMap per pesare i civici…")
+            edifici = scarica_edifici(comune, OVERPASS)
+            print(f"Edifici: {len(edifici)}")
+        except Exception as e:  # noqa: BLE001
+            print(f"Stima senza edifici ({e}): distribuzione uniforme nella sezione", file=sys.stderr)
+        stime, info = stima(righe, sezioni, griglia, edifici, base)
+        for r in righe:
+            if r["chiave"] in stime:
+                r["campanelli"] = max(stime[r["chiave"]], r["campanelli"])
+        print(f"Stima campanelli ({base}): {info}")
+    else:
+        print("Stima campanelli disattivata o sezioni Istat assenti: 1 campanello per civico")
 
     nuovi = aggiornati = 0
     for i in range(0, len(righe), 2000):

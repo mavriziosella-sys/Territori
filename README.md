@@ -89,6 +89,8 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Senza rete**: l'app si apre anche offline con gli ultimi dati scaricati e le zone di mappa già viste. I campanelli inseriti senza rete restano sul telefono e vengono inviati da soli appena torna la connessione (in alto compare "Offline · N da inviare"). Creare, modificare o eliminare territori richiede la rete. Prima di uscire conviene aprire il proprio territorio con la rete, così dati e mappa restano salvati.
 
+**Stima iniziale dei campanelli**: finché un civico non viene verificato a mano, il numero di campanelli è stimato. Per ogni sezione di censimento Istat (gruppi di pochi isolati) si conosce il numero di abitazioni; il job mensile lo distribuisce sui civici della sezione pesando ogni civico con la dimensione dell'edificio in cui si trova (superficie × piani, da OpenStreetMap), con almeno 1 campanello per civico. Le abitazioni contano anche le seconde case (importante al mare); per usare le famiglie residenti crea la variabile `STIMA_CAMPANELLI` = `famiglie` (oppure `nessuna` per disattivare). Dati sezioni: `dati/sezioni_039014.json`, ricavato da Istat — Basi territoriali 2021 (R08_21), licenza CC BY 4.0. I campanelli verificati a mano non vengono mai sovrascritti.
+
 **Altre fonti di civici**: *Importa civici → CSV* accetta l'estratto ANNCSU o qualsiasi CSV con via, numero, latitudine e longitudine in gradi decimali.
 
 ---
