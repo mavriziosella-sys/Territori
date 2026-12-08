@@ -150,6 +150,23 @@ function inquadra(b, opt = {}) {
   map.fitBounds(b, o);
 }
 
+// ---------------- collegamenti a Maps ----------------
+const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
+const urlGoogle = (lat, lon) => `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}`;
+const urlApple = (lat, lon) => `https://maps.apple.com/?daddr=${lat.toFixed(6)},${lon.toFixed(6)}`;
+// punto di partenza del territorio: il civico più vicino al baricentro dei civici (sempre su una strada vera)
+function partenza(t) {
+  const cs = [...civ.values()].filter(c => c.territorio_id === t.id);
+  if (!cs.length) { const p = t.poligono; return { lat: p.reduce((s, q) => s + q[0], 0) / p.length, lon: p.reduce((s, q) => s + q[1], 0) / p.length, nome: t.nome }; }
+  const la = cs.reduce((s, c) => s + c.lat, 0) / cs.length, lo = cs.reduce((s, c) => s + c.lon, 0) / cs.length;
+  const c = cs.reduce((b, c) => ((c.lat - la) ** 2 + (c.lon - lo) ** 2 < (b.lat - la) ** 2 + (b.lon - lo) ** 2 ? c : b));
+  return { lat: c.lat, lon: c.lon, nome: `${c.via} ${c.numero}` };
+}
+function linkMaps(lat, lon, etichetta) {
+  return `<a class="btn" href="${urlGoogle(lat, lon)}" target="_blank" rel="noopener">${etichetta || 'Google Maps'}</a>`
+    + (isApple ? `<a class="btn" href="${urlApple(lat, lon)}" target="_blank" rel="noopener">Mappe di Apple</a>` : '');
+}
+
 // ---------------- schede ----------------
 function mostraTab(id) {
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === id);
@@ -265,7 +282,7 @@ function renderTable() {
         <div class="tmeta">${r.n} civici · <b>${r.c}</b> campanelli${r.nv ? ` · <span style="color:var(--bad)">🚫 ${r.nv}</span>` : ''}${chi ? ' · ' + esc(chi.nome || chi.email) : ''}</div>
         ${perc != null ? `<div class="bar"><i style="width:${perc}%"></i></div><div class="tmeta">${perc}% verificato</div>` : ''}</div>
       <div class="tside">${admin && list.length > 1 ? `<span class="pill ${cl}" title="Scarto dalla media">${Math.round(d) > 0 ? '+' : ''}${Math.round(d) || 0}%</span>` : '<span></span>'}
-        ${admin ? `<span><button class="icon" data-ren="${t.id}" title="Rinomina" aria-label="Rinomina">✎</button><button class="icon" data-del="${t.id}" title="Elimina" aria-label="Elimina">✕</button></span>` : ''}</div>
+        ${`<span><a class="icon" href="${(() => { const p = partenza(t); return urlGoogle(p.lat, p.lon); })()}" target="_blank" rel="noopener" title="Apri in Google Maps" aria-label="Apri ${esc(t.nome)} in Google Maps">🧭</a>${admin ? `<button class="icon" data-ren="${t.id}" title="Rinomina" aria-label="Rinomina">✎</button><button class="icon" data-del="${t.id}" title="Elimina" aria-label="Elimina">✕</button>` : ''}</span>`}</div>
     </div>`;
   }).join('') || `<div class="empty"><b>${admin ? 'Nessun territorio ancora' : 'Nessun territorio assegnato'}</b>${admin ? 'Vai su <i>Crea</i> per dividere una zona.' : 'Chiedi all\'amministratore.'}</div>`;
 }
@@ -318,6 +335,7 @@ function openCiv(c, m) {
   const t = ter.get(c.territorio_id);
   m.bindPopup(`<div class="pop"><b>${esc(c.via)} ${esc(c.numero)}</b><div class="hint">${t ? esc(t.nome) : 'Non assegnato'} · ${c.campanelli_manuale ? 'verificato' : 'stimato'}${c.non_visitare ? ' · <b style="color:var(--bad)">non visitare</b>' : ''}</div>
     <div class="row"><span class="step"><button type="button" id="pm" aria-label="Meno">−</button><input type="number" min="0" id="pc" value="${c.campanelli}" aria-label="Campanelli"><button type="button" id="pp" aria-label="Più">+</button></span><button class="btn pri" id="ps">Salva</button></div>
+    <div class="row">${linkMaps(c.lat, c.lon, 'Portami qui')}</div>
     <button class="btn full ${c.non_visitare ? '' : 'nvbtn'}" id="pnv">${c.non_visitare ? '✓ Si può visitare di nuovo' : '🚫 Non visitare'}</button>
     ${admin ? `<select id="pt" aria-label="Sposta in un altro territorio"><option value="">Nessun territorio</option>${[...ter.values()].sort((a, b) => natCmp(a.nome, b.nome)).map(x => `<option value="${x.id}"${x.id === c.territorio_id ? ' selected' : ''}>${x.id === c.territorio_id ? 'Territorio: ' : 'Sposta in: '}${esc(x.nome)}</option>`).join('')}</select>` : ''}</div>`, { minWidth: 240 }).openPopup();
   setTimeout(() => {
@@ -371,6 +389,7 @@ $('tb').addEventListener('click', async e => {
       const { error } = await sb.from('territori').update({ nome: nome.trim() }).eq('id', t.id); if (error) throw error;
       t.nome = nome.trim(); renderAll(); return;
     }
+    if (e.target.closest('a')) return;
     const tr = e.target.closest('.tcard'); if (!tr) return;
     await apriTerritorio(+tr.dataset.id);
   } catch (x) { fail(x); }
@@ -396,6 +415,8 @@ function renderCivList() {
   if (!t) return;
   const list = [...civ.values()].filter(c => c.territorio_id === t.id).sort((a, b) => natCmp(a.via, b.via) || natCmp(a.numero, b.numero));
   $('hCiv').textContent = t.nome; $('dDot').style.background = t.colore;
+  const pz = partenza(t);
+  $('dMaps').innerHTML = `<div class="hint">Portami al territorio (${esc(pz.nome)})</div><div class="row">${linkMaps(pz.lat, pz.lon, 'Google Maps')}</div>`;
   renderKpi();
   if (admin) $('selAss').innerHTML = `<option value="">Non assegnato a nessuno</option>` + persone.map(p => `<option value="${esc(p.id)}"${p.id === t.assegnato_a ? ' selected' : ''}>Assegnato a ${esc(p.nome || p.email)}</option>`).join('');
   const vie = new Map(); for (const c of list) { if (!vie.has(c.via)) vie.set(c.via, []); vie.get(c.via).push(c); }
