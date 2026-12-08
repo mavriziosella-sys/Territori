@@ -431,6 +431,66 @@ $('selAss').onchange = async () => {
   catch (x) { fail(x); }
 };
 
+// ---------------- ricerca di vie e civici ----------------
+let gCerca = null, tCerca, cercaN = 0;
+const senzaAccenti = x => norm(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/'/g, ' ');
+function analizza(q) { // "viale italia 12/a" -> { via: 'viale italia', num: '12/a' }
+  const m = q.trim().match(/^(.*?)[\s,]+(\d+\s*(?:\/\s*\w+|[a-z])?)$/i);
+  return m && m[1].trim().length >= 2 ? { via: m[1].trim(), num: m[2].replace(/\s+/g, '').toLowerCase() } : { via: q.trim(), num: null };
+}
+async function cercaVie(testo) {
+  const id = ++cercaN, { via, num } = analizza(testo);
+  if (via.length < 2) { $('qRes').classList.add('hidden'); return; }
+  const chiaveCerca = senzaAccenti(via);
+  let righe;
+  if (navigator.onLine) {
+    // le vocali diventano "_" (una lettera qualsiasi) così "liberta" trova anche "Libertà"; poi si filtra bene qui
+    const pattern = '%' + via.replace(/[%_\\]/g, '').replace(/[aeiouàèéìíòóùú']/gi, '_') + '%';
+    try {
+      const { data, error } = await sb.from('civici').select('via').ilike('via', pattern).limit(3000);
+      if (error) throw error; righe = data;
+    } catch (e) { if (!erroreRete(e)) { fail(e); return; } righe = [...civ.values()]; }
+  } else righe = [...civ.values()];
+  if (id !== cercaN) return; // nel frattempo l'utente ha scritto altro
+  const conta = new Map();
+  for (const r of righe) if (senzaAccenti(r.via).includes(chiaveCerca)) conta.set(r.via, (conta.get(r.via) || 0) + 1);
+  const vie = [...conta].sort((a, b) => (senzaAccenti(a[0]).startsWith(chiaveCerca) ? 0 : 1) - (senzaAccenti(b[0]).startsWith(chiaveCerca) ? 0 : 1) || natCmp(a[0], b[0])).slice(0, 12);
+  $('qRes').classList.remove('hidden');
+  $('qRes').innerHTML = vie.length
+    ? vie.map(([v, n]) => `<button type="button" role="option" data-via="${esc(v)}">${esc(v)}${num ? ' <b>' + esc(num) + '</b>' : ''}<small>${num ? 'vai al civico' : n + ' civic' + (n === 1 ? 'o' : 'i')}</small></button>`).join('')
+    : `<div class="vuoto">Nessuna via trovata${navigator.onLine ? '' : ' tra i dati salvati sul telefono'}.</div>`;
+}
+async function vaiAllaVia(via, num) {
+  $('qRes').classList.add('hidden');
+  let cs;
+  try { cs = navigator.onLine ? await fetchAll(() => sb.from('civici').select('*').eq('via', via).order('id')) : null; }
+  catch (e) { if (!erroreRete(e)) { fail(e); return; } }
+  if (!cs) cs = [...civ.values()].filter(c => c.via === via);
+  if (!cs.length) { msg('Nessun civico visibile in questa via.', true); return; }
+  for (const c of cs) civ.set(c.id, applicaCoda(c));
+  if (gCerca) map.removeLayer(gCerca);
+  const civico = num ? cs.find(c => norm(c.numero).replace(/\s+/g, '') === num) || cs.find(c => norm(c.numero).split('/')[0] === num.replace(/[^0-9]/g, '')) : null;
+  gCerca = L.featureGroup(cs.map(c => L.circleMarker([c.lat, c.lon], { radius: c === civico ? 16 : 11, color: '#ff6a3d', weight: c === civico ? 4 : 2.5, fill: false, interactive: false }))).addTo(map);
+  if (matchMedia('(max-width:800px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (civico) {
+    map.setView([civico.lat, civico.lon], 18);
+    msg(`${via} ${civico.numero}${civico.territorio_id && ter.get(civico.territorio_id) ? ' · ' + ter.get(civico.territorio_id).nome : ''}`);
+  } else {
+    inquadra(gCerca.getBounds(), { padding: [50, 50], maxZoom: 18 });
+    msg(num ? `Numero ${num} non trovato: ti mostro tutta ${via}` : `${via}: ${cs.length} civici`, !!num);
+  }
+  renderCiv(); renderStats();
+  setTimeout(() => { if (gCerca) { map.removeLayer(gCerca); gCerca = null; } }, 20000);
+}
+$('q').addEventListener('input', () => {
+  $('qx').classList.toggle('hidden', !$('q').value);
+  clearTimeout(tCerca); tCerca = setTimeout(() => cercaVie($('q').value).catch(fail), 300);
+});
+$('qForm').onsubmit = e => { e.preventDefault(); const b = $('qRes').querySelector('button[data-via]'); if (b) b.click(); else cercaVie($('q').value).catch(fail); };
+$('qRes').addEventListener('click', e => { const b = e.target.closest('button[data-via]'); if (b) { $('q').blur(); vaiAllaVia(b.dataset.via, analizza($('q').value).num).catch(fail); } });
+$('qx').onclick = () => { $('q').value = ''; $('qx').classList.add('hidden'); $('qRes').classList.add('hidden'); if (gCerca) { map.removeLayer(gCerca); gCerca = null; } $('q').focus(); };
+$('q').addEventListener('keydown', e => { if (e.key === 'Escape') $('qx').click(); });
+
 // ---------------- rinomina (direttamente sul titolo del territorio) ----------------
 function avviaRinomina() {
   const t = ter.get(selTer); if (!t || !admin || !serveRete()) return;

@@ -91,6 +91,8 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Stima iniziale dei campanelli**: finché un civico non viene verificato a mano, il numero di campanelli è stimato. Per ogni sezione di censimento Istat (gruppi di pochi isolati) si conosce il numero di abitazioni; il job mensile lo distribuisce sui civici della sezione pesando ogni civico con la dimensione dell'edificio in cui si trova (superficie × piani, da OpenStreetMap), con almeno 1 campanello per civico. Le abitazioni contano anche le seconde case (importante al mare); per usare le famiglie residenti crea la variabile `STIMA_CAMPANELLI` = `famiglie` (oppure `nessuna` per disattivare). Dati sezioni: `dati/sezioni_039014.json`, ricavato da Istat — Basi territoriali 2021 (R08_21), licenza CC BY 4.0. I campanelli verificati a mano non vengono mai sovrascritti.
 
+**Cerca**: in alto nel pannello scrivi una via (anche senza accenti, es. "liberta") e scegli il risultato: la mappa ci va e cerchia i suoi civici. Con via e numero ("Viale Italia 12", "12/A") va dritto al civico e ti dice in che territorio è. Funziona anche offline sui dati salvati.
+
 **Navigatore**: ogni territorio ha l'icona 🧭 e, nel dettaglio, il pulsante *Google Maps* (su iPhone anche *Mappe di Apple*) che apre il navigatore verso il civico più centrale del territorio. Toccando un civico sulla mappa, *Portami qui* porta a quel civico.
 
 **Altre fonti di civici**: *Importa civici → CSV* accetta l'estratto ANNCSU o qualsiasi CSV con via, numero, latitudine e longitudine in gradi decimali.

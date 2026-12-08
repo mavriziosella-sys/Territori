@@ -130,6 +130,17 @@ input[type=number],input[type=text],input[type=email],select{min-height:44px;pad
 .pop a.btn{min-height:38px;font-size:13.5px;text-decoration:none;color:var(--ink)}
 #dMaps a.btn,.tcard a.icon{text-decoration:none}
 #dMaps .hint{margin-top:6px}
+.search{display:flex;align-items:center;gap:8px;margin-top:12px;background:#fff;border-radius:12px;padding:0 6px 0 12px;color:var(--mute)}
+.search svg{width:18px;height:18px;flex:none}
+.search input{border:0;min-height:44px;padding:0;flex:1;background:none;color:var(--ink);outline:none}
+.search input::-webkit-search-cancel-button{display:none}
+.search:focus-within{box-shadow:0 0 0 3px var(--acc)}
+.search button{border:0;background:var(--soft);width:30px;height:30px;border-radius:8px;font-size:18px;color:var(--mute)}
+.qres{border-bottom:1px solid var(--line);max-height:46vh;overflow-y:auto;background:var(--card)}
+.qres button{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:12px 16px;font-size:15px}
+.qres button:hover,.qres button:focus-visible{background:var(--soft)}
+.qres small{color:var(--mute);white-space:nowrap}
+.qres .vuoto{padding:14px 16px;color:var(--mute);font-size:14px}
 .alert{display:flex;gap:12px;background:var(--bad-soft);border:1px solid #f3c4c4;border-radius:14px;padding:12px;margin-bottom:12px}
 .alert-ico{flex:none;width:26px;height:26px;border-radius:50%;background:var(--bad);color:#fff;font-weight:800;display:grid;place-items:center}
 .alert-main{flex:1;font-size:14px;color:#7a1f1f}
@@ -238,7 +249,13 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
         <div class="stat"><b id="sCamp">0</b><span>campanelli</span></div>
         <div class="stat"><b id="sTer">0</b><span>territori</span></div>
       </div>
+      <form class="search" id="qForm" role="search" autocomplete="off">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <input type="search" id="q" placeholder="Cerca una via, es. Viale Italia 12" aria-label="Cerca via o civico" enterkeyhint="search">
+        <button type="button" id="qx" class="hidden" aria-label="Cancella ricerca">×</button>
+      </form>
     </div>
+    <div id="qRes" class="qres hidden" role="listbox" aria-label="Risultati della ricerca"></div>
 
     <div class="tabs" role="tablist">
       <button class="tab on" data-tab="tTer" role="tab" id="hTer">Territori</button>
