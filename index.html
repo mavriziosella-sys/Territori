@@ -141,6 +141,9 @@ input[type=number],input[type=text],input[type=email],select{min-height:44px;pad
 .qres button:hover,.qres button:focus-visible{background:var(--soft)}
 .qres small{color:var(--mute);white-space:nowrap}
 .qres .vuoto{padding:14px 16px;color:var(--mute);font-size:14px}
+.desc{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.5;margin:4px 0 8px}
+.desc b{color:var(--pri)}
+.pochi-dettagli .lbl{display:none}
 .alert{display:flex;gap:12px;background:var(--bad-soft);border:1px solid #f3c4c4;border-radius:14px;padding:12px;margin-bottom:12px}
 .alert-ico{flex:none;width:26px;height:26px;border-radius:50%;background:var(--bad);color:#fff;font-weight:800;display:grid;place-items:center}
 .alert-main{flex:1;font-size:14px;color:#7a1f1f}
@@ -288,6 +291,7 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
             <button class="btn" id="bPrint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Stampa / PDF</button>
             <button class="btn" id="bCsv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>Excel</button>
           </div>
+          <div id="dDesc" class="desc"></div>
           <div id="dMaps"></div>
           <div class="row admin-only"><button class="btn" id="bEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>Modifica confini</button></div>
           <div class="row admin-only solo-login"><select id="selAss" aria-label="Assegnato a"></select></div>
@@ -298,11 +302,15 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
       <!-- CREA -->
       <section id="tCrea" class="hidden">
         <div class="card">
-          <h3>Divisione automatica</h3>
-          <p class="hint">Disegni il contorno di una zona e l'app la divide in territori compatti con lo stesso numero di campanelli.</p>
-          <div class="field" style="margin-top:10px"><label for="nK">Quanti territori</label><input type="number" id="nK" min="1" max="200" value="6"></div>
+          <h3>Divisione automatica per isolati</h3>
+          <p class="hint">Disegni il contorno di una zona: l'app la compone in territori fatti di isolati interi vicini, con un numero di campanelli nella forbice scelta. Gli isolati troppo grandi vengono divisi per via e lato (pari/dispari).</p>
+          <div class="field" style="margin-top:10px"><label for="nMin">Campanelli da</label><input type="number" id="nMin" min="1" max="2000" value="50"><label for="nMax">a</label><input type="number" id="nMax" min="2" max="3000" value="80"></div>
           <div class="row"><select id="scope" aria-label="Quali civici"><option value="free">Solo i civici non ancora assegnati</option><option value="all">Tutti i civici dell'area (ridivide)</option></select></div>
           <button class="btn pri full" id="bArea">Disegna l'area da dividere</button>
+          <details style="margin-top:10px"><summary class="hint">Metodo semplice: numero fisso di territori</summary>
+            <div class="field" style="margin-top:8px"><label for="nK">Quanti territori</label><input type="number" id="nK" min="1" max="200" value="6"></div>
+            <button class="btn full" id="bAreaK" style="margin-top:8px">Disegna l'area (metodo semplice)</button>
+          </details>
         </div>
         <div class="card">
           <h3>Territorio a mano</h3>
@@ -336,6 +344,7 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 <div id="printArea" aria-hidden="true">
   <h1 id="pTitle"></h1>
   <p class="hint" id="pSub"></p>
+  <p id="pDesc" style="font-size:12px;margin:4px 0"></p>
   <div id="pMap"></div>
   <div id="pList"></div>
 </div>

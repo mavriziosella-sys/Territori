@@ -78,7 +78,8 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Creare i territori (admin)**
 - *Disegna territorio*: clicchi i vertici sulla mappa, doppio clic per chiudere.
-- *Divisione automatica*: imposti quanti territori vuoi, premi *Disegna l'area da dividere* e tracci il contorno della zona (es. tutta Marina Romea). L'app la taglia in parti compatte con lo stesso numero di campanelli. La colonna *Scarto* mostra quanto ogni territorio si discosta dalla media.
+- *Divisione automatica per isolati*: imposti la forbice di campanelli (default 50–80), premi *Disegna l'area da dividere* e tracci il contorno della zona (es. tutta Marina Romea). L'app compone i territori unendo isolati interi confinanti (sezioni di censimento Istat), divide per via e lato (pari/dispari) solo gli isolati che superano il massimo, e li numera da nord a sud. I confini seguono le strade. Il vecchio metodo a numero fisso di territori è sotto *Metodo semplice*.
+- Ogni territorio mostra (e stampa) la descrizione delle vie con i numeri, es. *Viale Italia dispari 1–45 · pari 2–40*.
 - Cliccando un territorio nella tabella vedi l'elenco dei civici e lo assegni a una persona.
 
 **Censire i campanelli**: si clicca un civico sulla mappa oppure si usa l'elenco del territorio e si scrive il numero. I civici con la scritta *stimato* hanno ancora il valore automatico (1, o il numero di appartamenti se presente su OpenStreetMap).

@@ -185,6 +185,8 @@ function initMap() {
   gTer = L.layerGroup().addTo(map); gCiv = L.layerGroup().addTo(map);
   let t; map.on('moveend', () => { if (!admin) return; clearTimeout(t); t = setTimeout(() => loadView().catch(fail), 400); });
   map.on('click', onMapClick);
+  const etichette = () => map.getContainer().classList.toggle('pochi-dettagli', map.getZoom() < 16);
+  map.on('zoomend', etichette); etichette();
   map.on('dblclick', () => { if (drawMode) { verts.pop(); finishDraw(); } });
   map.on('locationfound', e => { if (meMarker) map.removeLayer(meMarker); meMarker = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map); });
   map.on('locationerror', () => msg('Posizione non disponibile.', true));
@@ -410,6 +412,8 @@ function renderCivList() {
   if (!t) return;
   const list = [...civ.values()].filter(c => c.territorio_id === t.id).sort((a, b) => natCmp(a.via, b.via) || natCmp(a.numero, b.numero));
   $('hCiv').textContent = t.nome; $('dDot').style.background = t.colore;
+  const dv = descrizioneVie(list);
+  $('dDesc').innerHTML = dv.length ? dv.map(x => `<b>${esc(x.via)}</b> ${esc(x.txt)}`).join('<br>') : '';
   const pz = partenza(t);
   $('dMaps').innerHTML = `<div class="hint">Portami al territorio (${esc(pz.nome)})</div><div class="row">${linkMaps(pz.lat, pz.lon, 'Google Maps')}</div>`;
   renderKpi();
@@ -578,6 +582,7 @@ function startDraw(mode) {
 $('bCancel').onclick = () => edit ? fineModifica() : stopDraw();
 $('bDraw').onclick = () => { if (serveRete()) startDraw('ter'); };
 $('bArea').onclick = () => { if (serveRete()) startDraw('area'); };
+$('bAreaK').onclick = () => { if (serveRete()) startDraw('areaK'); };
 $('bClose').onclick = () => edit ? salvaModifica() : finishDraw();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawMode) stopDraw(); });
 function onMapClick(e) {
@@ -599,6 +604,7 @@ async function finishDraw() {
       await assegna(t.id, dentro.map(c => c.id));
       await loadRiepilogo(); await apriTerritorio(t.id); msg(`${t.nome}: ${dentro.length} civici.`); return;
     }
+    if (mode === 'area') { await dividiPerIsolati(dentro); return; }
     const k = Math.max(1, Math.min(200, parseInt($('nK').value) || 1)), scope = $('scope').value;
     const items = dentro.filter(c => c.campanelli > 0 && !c.non_visitare && (scope === 'all' || !c.territorio_id));
     const nvArea = dentro.filter(c => c.non_visitare && (scope === 'all' || !c.territorio_id));
@@ -735,6 +741,186 @@ async function salvaModifica() {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && edit) fineModifica(); });
 
+
+// ---------------- divisione per isolati (sezioni di censimento Istat) ----------------
+// I territori si compongono unendo isolati interi confinanti, finché i campanelli stanno nella forbice.
+let SEZ = null;
+async function caricaSezioniIstat() {
+  if (SEZ) return SEZ;
+  const r = await fetch(`dati/sezioni_${CFG.comuneIstat || '039014'}.json`);
+  if (!r.ok) throw new Error('dati delle sezioni Istat non trovati');
+  const sez = (await r.json()).sezioni;
+  const griglia = new Map(), cella = 0.005, k = (a, b) => a + ':' + b;
+  for (const z of sez) {
+    const pts = z.anelli.flat();
+    z.bb = [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+    for (let i = Math.floor(z.bb[0] / cella); i <= Math.floor(z.bb[2] / cella); i++)
+      for (let j = Math.floor(z.bb[1] / cella); j <= Math.floor(z.bb[3] / cella); j++) { const kk = k(i, j); if (!griglia.has(kk)) griglia.set(kk, []); griglia.get(kk).push(z); }
+  }
+  SEZ = { sez, trova: (lat, lon) => (griglia.get(k(Math.floor(lat / cella), Math.floor(lon / cella))) || []).find(z => pipAnelli(lat, lon, z.anelli)) };
+  return SEZ;
+}
+function pipAnelli(lat, lon, anelli) { let ins = false; for (const r of anelli) if (pip(lat, lon, r)) ins = !ins; return ins; }
+const pesoCiv = c => c.non_visitare ? 0 : c.campanelli;
+const metri = (a, b) => Math.hypot((a.lat - b.lat) * 110540, (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180));
+const baricentro = cs => ({ lat: cs.reduce((s, c) => s + c.lat, 0) / cs.length, lon: cs.reduce((s, c) => s + c.lon, 0) / cs.length });
+const numeroInt = n => parseInt(String(n)) || 0;
+
+// unione di sezioni confinanti: si tengono solo i lati non condivisi e si richiudono in anelli
+function unisciSezioni(sezs) {
+  const key = p => p[0].toFixed(6) + ',' + p[1].toFixed(6);
+  const lati = new Map();
+  for (const z of sezs) for (const r of z.anelli) for (let i = 0; i < r.length - 1; i++) {
+    const a = key(r[i]), b = key(r[i + 1]); if (a === b) continue;
+    const kk = a < b ? a + '|' + b : b + '|' + a;
+    if (lati.has(kk)) lati.delete(kk); else lati.set(kk, [r[i], r[i + 1]]);
+  }
+  const da = new Map();
+  for (const [a, b] of lati.values()) { const ka = key(a); if (!da.has(ka)) da.set(ka, []); da.get(ka).push(b); }
+  const anelli = [];
+  for (const [kInizio, lista] of da) while (lista.length) {
+    const anello = [kInizio.split(',').map(Number)]; let cur = lista.pop(), guard = 0;
+    while (key(cur) !== kInizio && guard++ < 100000) { anello.push(cur); const nx = da.get(key(cur)); if (!nx || !nx.length) break; cur = nx.pop(); }
+    if (anello.length >= 3) anelli.push(anello);
+  }
+  const area = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[1] * q[0] - q[1] * p[0]; }, 0));
+  anelli.sort((a, b) => area(b) - area(a));
+  return anelli[0] || null;
+}
+
+async function dividiPerIsolati(dentro) {
+  const lo = Math.max(1, parseInt($('nMin').value) || 50), hi = Math.max(lo + 1, parseInt($('nMax').value) || 80), obiettivo = (lo + hi) / 2;
+  const scope = $('scope').value;
+  const civs = dentro.filter(c => scope === 'all' || !c.territorio_id);
+  if (!civs.length) { msg("Nell'area non ci sono civici da dividere.", true); return; }
+  msg('Carico gli isolati…');
+  const { trova } = await caricaSezioniIstat();
+
+  // 1) civici -> sezione (isolato)
+  const perSez = new Map(), sfusi = [];
+  for (const c of civs) { const z = trova(c.lat, c.lon); if (z) { if (!perSez.has(z.id)) perSez.set(z.id, { z, cs: [] }); perSez.get(z.id).cs.push(c); } else sfusi.push(c); }
+  for (const c of sfusi) { // civici fuori dalle sezioni: alla sezione con il civico più vicino
+    let best = null, bd = Infinity;
+    for (const g of perSez.values()) for (const q of g.cs) { const d = metri(c, q); if (d < bd) { bd = d; best = g; } }
+    if (best) best.cs.push(c); else perSez.set('sfuso-' + c.id, { z: null, cs: [c] });
+  }
+
+  // 2) unità: isolato intero, oppure pezzi per via e lato se l'isolato supera il massimo
+  const unita = [];
+  for (const g of perSez.values()) {
+    const w = g.cs.reduce((s, c) => s + pesoCiv(c), 0);
+    if (w <= hi || g.cs.length < 2) { unita.push({ sez: g.z, cs: g.cs, w, intera: true }); continue; }
+    const facce = new Map();
+    for (const c of g.cs) { const k = c.via + '|' + (numeroInt(c.numero) % 2); if (!facce.has(k)) facce.set(k, []); facce.get(k).push(c); }
+    const ord = [...facce.values()].map(cs => cs.sort((a, b) => natCmp(a.numero, b.numero))).sort((a, b) => natCmp(a[0].via, b[0].via));
+    let pezzo = [], pw = 0;
+    const chiudi = () => { if (pezzo.length) unita.push({ sez: g.z, cs: pezzo, w: pw, intera: false }); pezzo = []; pw = 0; };
+    for (const faccia of ord) for (const c of faccia) { if (pw + pesoCiv(c) > obiettivo && pw >= lo) chiudi(); pezzo.push(c); pw += pesoCiv(c); }
+    chiudi();
+  }
+  unita.forEach((u, i) => { u.i = i; u.c = baricentro(u.cs); u.vicini = new Set(); });
+
+  // 3) vicini: isolati che condividono un vertice; pezzi dello stesso isolato; poi si collegano i gruppi isolati
+  const perVertice = new Map();
+  for (const u of unita) if (u.sez) for (const r of u.sez.anelli) for (const p of r) {
+    const k = p[0].toFixed(6) + ',' + p[1].toFixed(6); if (!perVertice.has(k)) perVertice.set(k, new Set()); perVertice.get(k).add(u.i);
+  }
+  for (const set of perVertice.values()) for (const a of set) for (const b of set) if (a !== b) unita[a].vicini.add(b);
+  const gruppo = (start, ok) => { const vis = new Set([start]), st = [start]; while (st.length) { const x = st.pop(); for (const y of unita[x].vicini) if (ok(y) && !vis.has(y)) { vis.add(y); st.push(y); } } return vis; };
+  for (;;) { // rende il grafo connesso collegando le componenti più vicine
+    const comp = gruppo(0, () => true); if (comp.size === unita.length) break;
+    let best = null, bd = Infinity;
+    for (const a of comp) for (const u of unita) if (!comp.has(u.i)) { const d = metri(unita[a].c, u.c); if (d < bd) { bd = d; best = [a, u.i]; } }
+    unita[best[0]].vicini.add(best[1]); unita[best[1]].vicini.add(best[0]);
+  }
+
+  // 4) crescita: si parte dai bordi e si aggiungono isolati vicini fino all'obiettivo
+  const di = new Array(unita.length).fill(-1), terr = [];
+  const centro = baricentro(unita.map(u => u.c));
+  const liberiVicini = u => [...u.vicini].filter(j => di[j] < 0).length;
+  while (di.includes(-1)) {
+    const liberi = unita.filter(u => di[u.i] < 0);
+    const seme = liberi.sort((a, b) => liberiVicini(a) - liberiVicini(b) || metri(b.c, centro) - metri(a.c, centro))[0];
+    const T = { u: [seme.i], w: seme.w }; di[seme.i] = terr.length; terr.push(T);
+    while (T.w < obiettivo) {
+      const bc = baricentro(T.u.map(i => unita[i].c));
+      const cand = [...new Set(T.u.flatMap(i => [...unita[i].vicini]))].filter(j => di[j] < 0 && T.w + unita[j].w <= hi);
+      if (!cand.length) break;
+      const j = cand.sort((a, b) => metri(unita[a].c, bc) - metri(unita[b].c, bc))[0];
+      T.u.push(j); T.w += unita[j].w; di[j] = di[seme.i];
+    }
+  }
+
+  // 5) sistemazione dei territori sotto il minimo: unione, prestito di un isolato, o redistribuzione
+  const vivi = () => terr.filter(t => t.u.length);
+  const confinanti = t => new Set(t.u.flatMap(i => [...unita[i].vicini]).map(j => di[j]).filter(x => x !== terr.indexOf(t)));
+  const connesso = (t, senza) => { const resto = t.u.filter(i => i !== senza); if (resto.length <= 1) return true; const set = new Set(resto); return gruppo(resto[0], y => set.has(y)).size === resto.length; };
+  const sposta = (i, da, a) => { const x = terr[da], y = terr[a]; x.u = x.u.filter(k => k !== i); x.w -= unita[i].w; y.u.push(i); y.w += unita[i].w; di[i] = a; };
+  for (let giro = 0; giro < 6; giro++) {
+    let cambiato = false;
+    for (const t of vivi().sort((a, b) => a.w - b.w)) {
+      if (t.w >= lo || !t.u.length) continue;
+      const ti = terr.indexOf(t), vic = [...confinanti(t)].map(x => terr[x]);
+      const fondi = vic.filter(x => x.w + t.w <= hi).sort((a, b) => a.w - b.w)[0];
+      if (fondi) { for (const i of [...t.u]) sposta(i, ti, terr.indexOf(fondi)); cambiato = true; continue; }
+      let preso = false;
+      for (const x of vic.sort((a, b) => b.w - a.w)) {
+        const xi = terr.indexOf(x);
+        const bc = baricentro(t.u.map(i => unita[i].c));
+        const bordo = x.u.filter(i => [...unita[i].vicini].some(j => di[j] === ti) && x.w - unita[i].w >= lo && t.w + unita[i].w <= hi && connesso(x, i))
+          .sort((a, b) => metri(unita[a].c, bc) - metri(unita[b].c, bc));
+        if (bordo.length) { sposta(bordo[0], xi, ti); preso = true; cambiato = true; break; }
+      }
+      if (preso) continue;
+      const ok = t.u.every(i => [...unita[i].vicini].some(j => di[j] !== ti && di[j] >= 0 && terr[di[j]].w + unita[i].w <= hi));
+      if (ok && vic.length) { for (const i of [...t.u]) { const j = [...unita[i].vicini].find(j => di[j] !== ti && di[j] >= 0 && terr[di[j]].w + unita[i].w <= hi); if (j != null) sposta(i, ti, di[j]); } cambiato = true; }
+    }
+    if (!cambiato) break;
+  }
+
+  // 6) creazione: nomi in ordine da nord a sud, confini = unione degli isolati interi
+  const finali = vivi().sort((a, b) => { const A = baricentro(a.u.map(i => unita[i].c)), B = baricentro(b.u.map(i => unita[i].c)); return (B.lat - A.lat) || (A.lon - B.lon); });
+  const vecchi = new Set(civs.map(c => c.territorio_id).filter(Boolean));
+  if (scope === 'all') for (const c of civs) c.territorio_id = null;
+  let n = Math.max(0, ...[...ter.values()].map(t => (t.nome.match(/^Territorio (\d+)$/) || [0, 0])[1] * 1));
+  let dentroForbice = 0;
+  msg('Creo i territori…');
+  for (const T of finali) {
+    const us = T.u.map(i => unita[i]), cs = us.flatMap(u => u.cs);
+    const sezTutte = new Map(); for (const u of us) if (u.sez) sezTutte.set(u.sez.id, u.sez);
+    // una sezione conta come intera se tutti i suoi pezzi sono in questo territorio
+    const intere = [...sezTutte.values()].filter(z => unita.filter(u => u.sez === z).every(u => di[u.i] === di[T.u[0]]));
+    let poligono = intere.length ? unisciSezioni(intere) : null;
+    if (!poligono || intere.length < sezTutte.size * 0.5) poligono = hull(cs.map(c => [c.lat, c.lon]));
+    const t = await nuovoTerritorio(poligono, `Territorio ${++n}`);
+    await assegna(t.id, cs.map(c => c.id));
+    if (T.w >= lo && T.w <= hi) dentroForbice++;
+  }
+  await loadRiepilogo();
+  let eliminati = 0;
+  for (const id of vecchi) if (!riep.has(id)) { const { error } = await sb.from('territori').delete().eq('id', id); if (!error) { ter.delete(id); eliminati++; } }
+  selTer = null; renderAll(); mostraTab('tTer');
+  const fuori = finali.length - dentroForbice;
+  msg(`Creati ${finali.length} territori: ${dentroForbice} tra ${lo} e ${hi} campanelli${fuori ? `, ${fuori} fuori forbice (isolati troppo grandi o zone staccate)` : ''}${eliminati ? `, ${eliminati} vecchi eliminati` : ''}.`, false);
+}
+
+// ---------------- descrizione leggibile del territorio: vie e numeri ----------------
+function descrizioneVie(cs) {
+  const vie = new Map();
+  for (const c of cs) { if (!vie.has(c.via)) vie.set(c.via, []); vie.get(c.via).push(c); }
+  const tratto = nums => { if (!nums.length) return ''; nums.sort((a, b) => a - b); return nums.length === 1 ? `${nums[0]}` : `${nums[0]}–${nums[nums.length - 1]}`; };
+  return [...vie].sort((a, b) => natCmp(a[0], b[0])).map(([via, lista]) => {
+    const nums = lista.map(c => numeroInt(c.numero)).filter(x => x > 0);
+    const d = nums.filter(x => x % 2), p = nums.filter(x => !(x % 2));
+    let txt;
+    if (!nums.length) txt = 's.n.';
+    else if (!p.length) txt = `${tratto(d)} dispari`;
+    else if (!d.length) txt = `${tratto(p)} pari`;
+    else txt = `dispari ${tratto(d)} · pari ${tratto(p)}`;
+    return { via, txt };
+  });
+}
+
 // ---------------- import civici ----------------
 async function importa(righe, fonte) {
   let nuovi = 0, agg = 0;
@@ -832,6 +1018,7 @@ $('bPrint').onclick = () => {
   const list = civiciDel(t), tot = list.reduce((s, c) => s + (c.non_visitare ? 0 : c.campanelli), 0);
   const chi = persone.find(p => p.id === t.assegnato_a);
   $('pTitle').textContent = t.nome;
+  $('pDesc').innerHTML = descrizioneVie(list).map(x => `<b>${esc(x.via)}</b> ${esc(x.txt)}`).join(' · ');
   $('pSub').textContent = `${list.length} civici · ${tot} campanelli${chi ? ' · ' + (chi.nome || chi.email) : ''} · stampato il ${new Date().toLocaleDateString('it')}`;
   const vie = new Map(); for (const c of list) { if (!vie.has(c.via)) vie.set(c.via, []); vie.get(c.via).push(c); }
   $('pList').innerHTML = [...vie].map(([via, cs]) => `<div class="pVia"><h3>${esc(via)} <span style="font-weight:400">(${cs.length})</span></h3><table><thead><tr><th>N.</th><th class="n">Camp.</th><th>Fatto</th><th style="width:55%">Note</th></tr></thead><tbody>${cs.map(c => `${c.non_visitare ? `<tr style="color:#888"><td><s>${esc(c.numero)}</s></td><td></td><td></td><td><b>NON VISITARE</b></td></tr>` : `<tr><td><b>${esc(c.numero)}</b></td><td class="n">${c.campanelli}${c.campanelli_manuale ? '' : '*'}</td><td><span class="box"></span></td><td></td></tr>`}`).join('')}</tbody></table></div>`).join('') + '<p class="hint">* campanelli stimati, non ancora verificati</p>';
