@@ -93,7 +93,8 @@ input[type=number],input[type=text],input[type=email],select{min-height:44px;pad
 .back{border:0;background:none;color:var(--pri);font-weight:800;padding:4px 0;margin-bottom:6px}
 .dhead{display:flex;align-items:center;gap:10px}
 .dhead .dot{width:14px;height:14px;border-radius:50%;flex:none}
-.dhead h2{margin:0;font-size:20px;font-weight:800}
+.dhead h2{margin:0;font-size:20px;font-weight:800;flex:1}
+#renForm input{flex:1 1 160px}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
 .kpi{background:var(--soft);border-radius:12px;padding:8px 10px}
 .kpi b{display:block;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
@@ -259,7 +260,8 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 
         <div id="secCiv" class="hidden">
           <button class="back" id="bBack">← Tutti i territori</button>
-          <div class="dhead"><span class="dot" id="dDot"></span><h2 id="hCiv"></h2></div>
+          <div class="dhead" id="dhead"><span class="dot" id="dDot"></span><h2 id="hCiv"></h2><button class="icon admin-only" id="bRen" title="Rinomina" aria-label="Rinomina territorio">✎</button></div>
+          <form class="row hidden" id="renForm"><input type="text" id="renNome" maxlength="80" aria-label="Nuovo nome del territorio" autocomplete="off"><button class="btn pri" type="submit">Salva</button><button class="btn" type="button" id="renAnnulla">Annulla</button></form>
           <div class="kpis">
             <div class="kpi"><b id="kCiv">0</b><span>civici</span></div>
             <div class="kpi"><b id="kCamp">0</b><span>campanelli</span></div>

@@ -369,7 +369,7 @@ async function apriTerritorio(id) {
   document.querySelector('.pbody').scrollTop = 0;
   if (matchMedia('(max-width:800px)').matches) document.querySelector('.panel').scrollIntoView({ behavior: 'smooth' });
 }
-$('bBack').onclick = () => { selTer = null; renderAll(); };
+$('bBack').onclick = () => { selTer = null; chiudiRinomina(); renderAll(); };
 $('tb').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('tcard')) e.target.click(); });
 $('tb').addEventListener('click', async e => {
   const d = e.target.dataset;
@@ -383,12 +383,7 @@ $('tb').addEventListener('click', async e => {
       for (const c of civ.values()) if (c.territorio_id === t.id) c.territorio_id = null;
       ter.delete(t.id); await loadRiepilogo(); renderAll(); return;
     }
-    if (d.ren) {
-      const t = ter.get(+d.ren), nome = prompt('Nuovo nome', t.nome);
-      if (!nome || !nome.trim()) return;
-      const { error } = await sb.from('territori').update({ nome: nome.trim() }).eq('id', t.id); if (error) throw error;
-      t.nome = nome.trim(); renderAll(); return;
-    }
+    if (d.ren) { await apriTerritorio(+d.ren); avviaRinomina(); return; }
     if (e.target.closest('a')) return;
     const tr = e.target.closest('.tcard'); if (!tr) return;
     await apriTerritorio(+tr.dataset.id);
@@ -434,6 +429,28 @@ $('selAss').onchange = async () => {
   if (!serveRete()) return;
   try { const v = $('selAss').value || null; const { error } = await sb.from('territori').update({ assegnato_a: v }).eq('id', selTer); if (error) throw error; ter.get(selTer).assegnato_a = v; renderTable(); msg('Assegnazione salvata.'); }
   catch (x) { fail(x); }
+};
+
+// ---------------- rinomina (direttamente sul titolo del territorio) ----------------
+function avviaRinomina() {
+  const t = ter.get(selTer); if (!t || !admin || !serveRete()) return;
+  $('dhead').classList.add('hidden'); $('renForm').classList.remove('hidden');
+  const i = $('renNome'); i.value = t.nome; i.focus(); i.select();
+}
+function chiudiRinomina() { $('dhead').classList.remove('hidden'); $('renForm').classList.add('hidden'); }
+$('bRen').onclick = avviaRinomina;
+$('renAnnulla').onclick = chiudiRinomina;
+$('renNome').onkeydown = e => { if (e.key === 'Escape') chiudiRinomina(); };
+$('renForm').onsubmit = async e => {
+  e.preventDefault();
+  const t = ter.get(selTer), nome = $('renNome').value.trim();
+  if (!t || !nome) return;
+  if (nome === t.nome) { chiudiRinomina(); return; }
+  if (!serveRete()) return;
+  try {
+    const { error } = await sb.from('territori').update({ nome }).eq('id', t.id); if (error) throw error;
+    t.nome = nome; chiudiRinomina(); renderAll(); msg(`Rinominato in "${nome}" ✓`);
+  } catch (x) { fail(x); }
 };
 
 // ---------------- geometria ----------------
