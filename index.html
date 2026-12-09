@@ -177,6 +177,11 @@ input[type=number],input[type=text],input[type=email],.regtools input[type=searc
 .regtab input[type=date]{border-color:transparent;background:transparent}.regtab input[type=date]:hover,.regtab input[type=date]:focus{border-color:var(--line);background:#fff}
 .regtab select{min-height:38px;border:1px solid transparent;background:transparent;font-weight:700;font-size:14px;padding:4px 6px;width:auto;max-width:180px}
 .regtab select:hover,.regtab select:focus{border-color:var(--line);background:#fff}
+.regter{display:flex;align-items:center;gap:2px;white-space:nowrap}
+.regter .vai{font-weight:800;color:var(--pri);text-decoration:underline;text-underline-offset:3px;padding:6px 4px}
+.regter .vai:hover{color:var(--acc)}
+.regter select{width:30px!important;max-width:30px;padding:4px 2px;color:transparent;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235d6d70' stroke-width='2.2'%3E%3Cpath d='M4 20l4-1 11-11-3-3L5 16l-1 4z'/%3E%3C/svg%3E") center/16px no-repeat;appearance:none;-webkit-appearance:none;cursor:pointer}
+.regter select option{color:var(--ink)}
 .regtab tr.aperta td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 .regtab .salvato{animation:salv .9s}
 @keyframes salv{0%{background:var(--ok-soft)}100%{background:transparent}}

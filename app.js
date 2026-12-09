@@ -1220,7 +1220,7 @@ function renderRegistro() {
   $('dashSub').textContent = `${uscite.length} uscite registrate · ${uscite.filter(u => !u.rientro).length} in corso`;
   $('regTab').innerHTML = `<thead><tr>${col('territorio', 'Territorio')}${col('persona', 'Persona')}${col('uscita', 'Data uscita')}${col('rientro', 'Data rientro')}${col('giorni', 'Giorni', 1)}<th>Note</th><th></th></tr></thead>
     <tbody>${righe.map(u => `<tr data-id="${u.id}" class="${u.rientro ? '' : 'aperta'}">
-      <td><select data-f="territorio_id" aria-label="Territorio">${ter.has(u.territorio_id) ? '' : `<option value="${u.territorio_id}" selected>${esc(nomeTer(u.territorio_id))}</option>`}${selTerHtml(u.territorio_id)}</select></td>
+      <td><div class="regter">${ter.has(u.territorio_id) ? `<a href="#" class="vai" data-vai="${u.territorio_id}" title="Apri ${esc(nomeTer(u.territorio_id))} sulla mappa">${esc(nomeTer(u.territorio_id))}</a>` : `<span class="hint">${esc(nomeTer(u.territorio_id))}</span>`}<select data-f="territorio_id" aria-label="Cambia territorio" title="Cambia territorio">${ter.has(u.territorio_id) ? '' : `<option value="${u.territorio_id}" selected>${esc(nomeTer(u.territorio_id))}</option>`}${selTerHtml(u.territorio_id)}</select></div></td>
       <td><input type="text" data-f="persona" value="${esc(u.persona)}" maxlength="60" aria-label="Persona"></td>
       <td><input type="date" data-f="uscita" value="${u.uscita}" aria-label="Data uscita"></td>
       <td><input type="date" data-f="rientro" value="${u.rientro || ''}" min="${u.uscita}" aria-label="Data rientro"></td>
@@ -1233,6 +1233,8 @@ $('regStato').addEventListener('change', () => renderRegistro());
 $('regTab').addEventListener('click', async e => {
   const th = e.target.closest('th[data-rk]');
   if (th) { const k = th.dataset.rk; regOrd = { k, dir: regOrd.k === k ? -regOrd.dir : (k === 'territorio' || k === 'persona' ? 1 : -1) }; renderRegistro(); return; }
+  const vai = e.target.closest('[data-vai]');
+  if (vai) { e.preventDefault(); $('dash').classList.add('hidden'); apriTerritorio(+vai.dataset.vai).catch(fail); return; }
   const del = e.target.closest('[data-delreg]'); if (!del || !serveRete()) return;
   const id = +del.dataset.delreg; if (!confirm('Eliminare questa uscita dal registro?')) return;
   try { const { error } = await sb.from('assegnazioni').delete().eq('id', id); if (error) throw error; uscite = uscite.filter(u => u.id !== id); renderRegistro(); renderTable(); renderUscite(); salvaCopia(); }
@@ -1251,7 +1253,7 @@ $('regTab').addEventListener('change', async e => {
   try {
     const { error } = await sb.from('assegnazioni').update({ [f]: v }).eq('id', u.id); if (error) throw error;
     u[f] = v; salvaCopia(); renderTable(); renderUscite();
-    if (f === 'rientro' || f === 'uscita') renderRegistro(); else { el.closest('td').classList.remove('salvato'); void el.offsetWidth; el.closest('td').classList.add('salvato'); }
+    if (f === 'rientro' || f === 'uscita' || f === 'territorio_id') renderRegistro(); else { el.closest('td').classList.remove('salvato'); void el.offsetWidth; el.closest('td').classList.add('salvato'); }
   } catch (x) { el.value = u[f] ?? ''; fail(x); }
 });
 $('regAdd').onsubmit = async e => {
