@@ -144,6 +144,8 @@ input[type=number],input[type=text],input[type=email],select{min-height:44px;pad
 .desc{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.5;margin:4px 0 8px}
 .desc b{color:var(--pri)}
 .pochi-dettagli .lbl{display:none}
+.sez-tap{cursor:pointer}
+#drawTxt.ok{color:#8ff0b0}#drawTxt.ko{color:#ffb4a6}
 .alert{display:flex;gap:12px;background:var(--bad-soft);border:1px solid #f3c4c4;border-radius:14px;padding:12px;margin-bottom:12px}
 .alert-ico{flex:none;width:26px;height:26px;border-radius:50%;background:var(--bad);color:#fff;font-weight:800;display:grid;place-items:center}
 .alert-main{flex:1;font-size:14px;color:#7a1f1f}
@@ -293,7 +295,7 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
           </div>
           <div id="dDesc" class="desc"></div>
           <div id="dMaps"></div>
-          <div class="row admin-only"><button class="btn" id="bEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>Modifica confini</button></div>
+          <div class="row admin-only"><button class="btn" id="bIsoEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg>Modifica isolati</button><button class="btn" id="bEdit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/></svg>A mano libera</button></div>
           <div class="row admin-only solo-login"><select id="selAss" aria-label="Assegnato a"></select></div>
           <div id="tbCiv"></div>
         </div>
@@ -314,8 +316,8 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
         </div>
         <div class="card">
           <h3>Territorio a mano</h3>
-          <p class="hint">Tocca la mappa per mettere i vertici del confine e premi Chiudi. I civici all'interno passano al nuovo territorio.</p>
-          <button class="btn full" id="bDraw" style="margin-top:8px">Disegna territorio</button>
+          <p class="hint"><b>Per isolati</b>: tocchi gli isolati uno a uno, il contatore dei campanelli si aggiorna mentre scegli. <b>A mano libera</b>: tocchi la mappa per mettere i vertici del confine.</p>
+          <div class="row" style="margin-top:8px"><button class="btn pri" id="bIso">Scegli gli isolati</button><button class="btn" id="bDraw">A mano libera</button></div>
         </div>
         <p class="hint">Per vedere i civici sulla mappa avvicinati con lo zoom: si caricano da soli.</p>
       </section>

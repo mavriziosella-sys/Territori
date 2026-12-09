@@ -183,7 +183,7 @@ function initMap() {
   window.__territori = { map }; // utile per il debug dalla console
   rend = L.canvas({ padding: .5 });
   gTer = L.layerGroup().addTo(map); gCiv = L.layerGroup().addTo(map);
-  let t; map.on('moveend', () => { if (!admin) return; clearTimeout(t); t = setTimeout(() => loadView().catch(fail), 400); });
+  let t; map.on('moveend', () => { if (!admin) return; clearTimeout(t); t = setTimeout(() => loadView().then(() => { if (iso) disegnaIso(); }).catch(fail), 400); });
   map.on('click', onMapClick);
   const etichette = () => map.getContainer().classList.toggle('pochi-dettagli', map.getZoom() < 16);
   map.on('zoomend', etichette); etichette();
@@ -248,7 +248,7 @@ function renderTer() {
     const sel = t.id === selTer;
     L.polygon(t.poligono, { color: t.colore, weight: sel ? 4 : 2.5, opacity: .95, fillColor: t.colore, fillOpacity: sel ? .2 : .1 }).addTo(gTer)
       .bindTooltip(`${esc(t.nome)} · ${r.c}`, { permanent: true, direction: 'center', className: 'lbl' })
-      .on('click', () => { if (!drawMode && !edit) apriTerritorio(t.id).catch(fail); });
+      .on('click', () => { if (!drawMode && !edit && !iso) apriTerritorio(t.id).catch(fail); });
   }
 }
 function renderCiv() {
@@ -258,7 +258,7 @@ function renderCiv() {
       ? L.marker([c.lat, c.lon], { icon: nvIcon, zIndexOffset: 500, keyboard: false })
       : L.circleMarker([c.lat, c.lon], { renderer: rend, radius: Math.min(4 + Math.sqrt(c.campanelli) * 1.3, 13), color: '#fff', weight: 1.5, fillColor: colorOf(c), fillOpacity: c.campanelli_manuale ? 1 : .55 });
     m.bindTooltip(`${esc(c.via)} ${esc(c.numero)} — ${c.non_visitare ? 'NON VISITARE' : c.campanelli + ' campanell' + (c.campanelli === 1 ? 'o' : 'i')}`);
-    m.on('click', () => { if (!drawMode && !edit) openCiv(c, m); });
+    m.on('click', () => { if (iso) toccaIsolato(c.lat, c.lon); else if (!drawMode && !edit) openCiv(c, m); });
     m.addTo(gCiv);
   }
 }
@@ -572,6 +572,7 @@ function stopDraw() {
   $('bClose').disabled = true; map.doubleClickZoom.enable(); map.getContainer().style.cursor = '';
 }
 function startDraw(mode) {
+  if (iso) fineIso(); if (edit) fineModifica();
   if (drawMode) stopDraw();
   drawMode = mode; verts = [];
   $('drawTxt').textContent = mode === 'ter' ? 'Tocca la mappa per segnare il confine' : "Segna il contorno dell'area da dividere";
@@ -579,11 +580,11 @@ function startDraw(mode) {
   map.doubleClickZoom.disable(); map.getContainer().style.cursor = 'crosshair';
   if (matchMedia('(max-width:800px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-$('bCancel').onclick = () => edit ? fineModifica() : stopDraw();
+$('bCancel').onclick = () => iso ? fineIso() : edit ? fineModifica() : stopDraw();
 $('bDraw').onclick = () => { if (serveRete()) startDraw('ter'); };
 $('bArea').onclick = () => { if (serveRete()) startDraw('area'); };
 $('bAreaK').onclick = () => { if (serveRete()) startDraw('areaK'); };
-$('bClose').onclick = () => edit ? salvaModifica() : finishDraw();
+$('bClose').onclick = () => iso ? salvaIso() : edit ? salvaModifica() : finishDraw();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawMode) stopDraw(); });
 function onMapClick(e) {
   if (!drawMode) return;
@@ -687,6 +688,7 @@ let edit = null; // { t, pts, poly, maniglie }
 const vIcon = L.divIcon({ className: 'vh', iconSize: [20, 20] });
 const mIcon = L.divIcon({ className: 'mh', iconSize: [14, 14] });
 $('bEdit').onclick = () => {
+  if (iso) fineIso();
   const t = ter.get(selTer); if (!t || !serveRete()) return;
   if (drawMode) stopDraw();
   edit = { t, pts: t.poligono.map(p => [p[0], p[1]]), poly: null, maniglie: L.layerGroup().addTo(map) };
@@ -903,6 +905,119 @@ async function dividiPerIsolati(dentro) {
   const fuori = finali.length - dentroForbice;
   msg(`Creati ${finali.length} territori: ${dentroForbice} tra ${lo} e ${hi} campanelli${fuori ? `, ${fuori} fuori forbice (isolati troppo grandi o zone staccate)` : ''}${eliminati ? `, ${eliminati} vecchi eliminati` : ''}.`, false);
 }
+
+
+// ---------------- territori scegliendo gli isolati con un tocco ----------------
+let iso = null; // { terId, sel: Set(idSezione), layer }
+const sezDi = new Map(); // idCivico -> idSezione (cache)
+function sezioneDi(c) { if (!sezDi.has(c.id)) { const z = SEZ && SEZ.trova(c.lat, c.lon); sezDi.set(c.id, z ? z.id : null); } return sezDi.get(c.id); }
+function statoSezioni() { // per ogni sezione: campanelli totali e per territorio
+  const st = new Map();
+  for (const c of civ.values()) {
+    const id = sezioneDi(c); if (!id) continue;
+    if (!st.has(id)) st.set(id, { w: 0, n: 0, per: new Map() });
+    const s = st.get(id), w = pesoCiv(c); s.w += w; s.n++;
+    s.per.set(c.territorio_id || 0, (s.per.get(c.territorio_id || 0) || 0) + w + 1e-3);
+  }
+  for (const s of st.values()) s.prop = [...s.per].sort((a, b) => b[1] - a[1])[0][0] || null; // territorio prevalente
+  return st;
+}
+async function avviaIso(terId) {
+  if (!serveRete()) return;
+  if (drawMode) stopDraw(); if (edit) fineModifica();
+  msg('Carico gli isolati…');
+  await caricaSezioniIstat();
+  if (terId) inquadra(L.polygon(ter.get(terId).poligono).getBounds(), { padding: [60, 60] });
+  else if (map.getZoom() < 16) map.setZoom(16);
+  await loadView();
+  iso = { terId, sel: new Set(), layer: L.layerGroup().addTo(map) };
+  if (terId) { const st = statoSezioni(); for (const [id, s] of st) if (s.prop === terId) iso.sel.add(id); }
+  $('bClose').textContent = terId ? 'Salva' : 'Crea';
+  $('drawBar').classList.remove('hidden');
+  if (matchMedia('(max-width:800px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+  disegnaIso(); msg('Tocca gli isolati da includere o togliere.');
+}
+function disegnaIso() {
+  if (!iso) return;
+  iso.layer.clearLayers();
+  const b = map.getBounds().pad(.3), st = statoSezioni();
+  for (const z of SEZ.sez) {
+    if (z.bb[2] < b.getSouth() || z.bb[0] > b.getNorth() || z.bb[3] < b.getWest() || z.bb[1] > b.getEast()) continue;
+    const s = st.get(z.id); if (!s && !iso.sel.has(z.id)) continue; // isolati senza civici: non servono
+    const sel = iso.sel.has(z.id), altro = s && s.prop && s.prop !== iso.terId ? ter.get(s.prop) : null;
+    L.polygon(z.anelli, sel
+      ? { color: '#ff6a3d', weight: 3, fillColor: '#ff6a3d', fillOpacity: .35, className: 'sez-tap' }
+      : { color: altro ? altro.colore : '#51636a', weight: 1.5, dashArray: altro ? null : '4 4', fillColor: altro ? altro.colore : '#ffffff', fillOpacity: altro ? .12 : .05, className: 'sez-tap' })
+      .bindTooltip(`${s ? s.w : 0} campanelli${altro ? ' · ' + esc(altro.nome) : ''}`, { sticky: true })
+      .on('click', () => { iso.sel.has(z.id) ? iso.sel.delete(z.id) : iso.sel.add(z.id); disegnaIso(); })
+      .addTo(iso.layer);
+  }
+  const tot = [...iso.sel].reduce((x, id) => x + (st.get(id)?.w || 0), 0);
+  const lo = parseInt($('nMin').value) || 50, hi = parseInt($('nMax').value) || 80;
+  $('drawTxt').textContent = `${iso.sel.size} isolat${iso.sel.size === 1 ? 'o' : 'i'} · ${tot} campanelli (obiettivo ${lo}–${hi})`;
+  $('drawTxt').className = !iso.sel.size ? '' : tot >= lo && tot <= hi ? 'ok' : 'ko';
+  $('bClose').disabled = !iso.sel.size;
+}
+function toccaIsolato(lat, lon) { const z = SEZ.trova(lat, lon); if (!z) return; iso.sel.has(z.id) ? iso.sel.delete(z.id) : iso.sel.add(z.id); disegnaIso(); }
+function fineIso() {
+  if (!iso) return;
+  map.removeLayer(iso.layer); iso = null;
+  $('drawBar').classList.add('hidden'); $('bClose').textContent = 'Chiudi'; $('drawTxt').className = '';
+}
+async function civiciDelleSezioni(sezs) {
+  const pts = sezs.flatMap(z => z.anelli.flat()), la = pts.map(p => p[0]), lo = pts.map(p => p[1]);
+  const cs = await fetchAll(bboxQuery(Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)));
+  for (const c of cs) civ.set(c.id, applicaCoda(c));
+  const ids = new Set(sezs.map(z => z.id));
+  return cs.filter(c => ids.has(sezioneDi(c)));
+}
+async function ricalcolaPoligono(terId) { // dopo aver ceduto isolati: confine = isolati dove il territorio prevale
+  const cs = await fetchAll(() => sb.from('civici').select('*').eq('territorio_id', terId).order('id'));
+  if (!cs.length) { await sb.from('territori').delete().eq('id', terId); ter.delete(terId); return 'eliminato'; }
+  for (const c of cs) civ.set(c.id, applicaCoda(c));
+  const idSez = [...new Set(cs.map(sezioneDi).filter(Boolean))];
+  const sezs = SEZ.sez.filter(z => idSez.includes(z.id));
+  await civiciDelleSezioni(sezs); // carica anche gli altri civici di quegli isolati
+  const st = statoSezioni();
+  const mie = sezs.filter(z => st.get(z.id)?.prop === terId);
+  const poligono = (mie.length && unisciSezioni(mie)) || hull(cs.map(c => [c.lat, c.lon]));
+  const { error } = await sb.from('territori').update({ poligono }).eq('id', terId); if (error) throw error;
+  ter.get(terId).poligono = poligono; return 'aggiornato';
+}
+async function salvaIso() {
+  if (!iso || !iso.sel.size || !serveRete()) return;
+  const { terId } = iso, sezs = SEZ.sez.filter(z => iso.sel.has(z.id));
+  try {
+    msg('Salvo…');
+    const poligono = unisciSezioni(sezs);
+    const dentro = await civiciDelleSezioni(sezs);
+    let t;
+    if (terId) {
+      t = ter.get(terId);
+      const { error } = await sb.from('territori').update({ poligono: poligono || t.poligono }).eq('id', t.id); if (error) throw error;
+      if (poligono) t.poligono = poligono;
+    } else t = await nuovoTerritorio(poligono || hull(dentro.map(c => [c.lat, c.lon])));
+    const cedenti = new Set(dentro.map(c => c.territorio_id).filter(x => x && x !== t.id));
+    await assegna(t.id, dentro.map(c => c.id));
+    let usciti = 0;
+    if (terId) { // civici del territorio rimasti fuori dagli isolati scelti
+      const miei = await fetchAll(() => sb.from('civici').select('*').eq('territorio_id', t.id).order('id'));
+      const fuori = miei.filter(c => !iso.sel.has(sezioneDi(c)));
+      const dest = new Map();
+      for (const c of fuori) { const altro = [...ter.values()].find(x => x.id !== t.id && pip(c.lat, c.lon, x.poligono)); const k = altro ? altro.id : null; if (!dest.has(k)) dest.set(k, []); dest.get(k).push(c.id); if (k) cedenti.add(k); }
+      for (const [k, ids] of dest) await assegna(k, ids);
+      usciti = fuori.length;
+    }
+    let eliminati = 0;
+    for (const id of cedenti) if (ter.has(id) && (await ricalcolaPoligono(id)) === 'eliminato') eliminati++;
+    fineIso(); await loadRiepilogo(); await apriTerritorio(t.id);
+    const r = riep.get(t.id) || { c: 0 };
+    msg(`${t.nome}: ${sezs.length} isolati, ${r.c} campanelli${usciti ? `, ${usciti} civici usciti` : ''}${cedenti.size ? ` · aggiornati ${cedenti.size - eliminati} territori vicini` : ''}${eliminati ? `, ${eliminati} rimasti vuoti ed eliminati` : ''} ✓`);
+  } catch (x) { fail(x); }
+}
+$('bIso').onclick = () => avviaIso(null).catch(fail);
+$('bIsoEdit').onclick = () => { if (selTer) avviaIso(selTer).catch(fail); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && iso) fineIso(); });
 
 // ---------------- descrizione leggibile del territorio: vie e numeri ----------------
 function descrizioneVie(cs) {

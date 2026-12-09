@@ -77,7 +77,10 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 **Invitare una persona**: Supabase → Authentication → Users → Invite user. Al primo accesso compare nella sezione *Persone* dell'app, dove le dai un nome.
 
 **Creare i territori (admin)**
-- *Disegna territorio*: clicchi i vertici sulla mappa, doppio clic per chiudere.
+- *Territorio a mano*, due modi:
+  - **Scegli gli isolati**: tocchi gli isolati (tratteggiati sulla mappa) per includerli o toglierli; la barra in alto conta isolati e campanelli e diventa verde dentro la forbice. *Crea* unisce gli isolati in un unico confine lungo le strade.
+  - **A mano libera**: clicchi i vertici sulla mappa, doppio clic o *Chiudi* per finire.
+- Correggere un territorio: nel dettaglio, **Modifica isolati** (tocchi per aggiungere/togliere isolati, anche presi dai territori vicini, che ricalcolano da soli il loro confine; quelli rimasti vuoti vengono eliminati) oppure **A mano libera** (trascini i punti del confine).
 - *Divisione automatica per isolati*: imposti la forbice di campanelli (default 50–80), premi *Disegna l'area da dividere* e tracci il contorno della zona (es. tutta Marina Romea). L'app compone i territori unendo isolati interi confinanti (sezioni di censimento Istat), divide per via e lato (pari/dispari) solo gli isolati che superano il massimo, e li numera da nord a sud. I confini seguono le strade. Il vecchio metodo a numero fisso di territori è sotto *Metodo semplice*.
 - Ogni territorio mostra (e stampa) la descrizione delle vie con i numeri, es. *Viale Italia dispari 1–45 · pari 2–40*.
 - Cliccando un territorio nella tabella vedi l'elenco dei civici e lo assegni a una persona.
