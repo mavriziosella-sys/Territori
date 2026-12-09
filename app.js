@@ -3,6 +3,9 @@ const CFG = window.TERRITORI_CONFIG || {};
 const COLORS = ['#e8505b','#2f80ed','#27ae60','#f2994a','#9b51e0','#00a3a3','#eb5fa4','#c9a227','#4c6ef5','#8d6e63','#16a085','#d35400'];
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILES_ATTR = '© OpenStreetMap';
+const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const SAT_NOMI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+const SAT_ATTR = 'Immagini © Esri, Maxar, Earthstar Geographics';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -89,6 +92,22 @@ const applicaCoda = c => { if (coda[c.id] != null) { c.campanelli = coda[c.id]; 
 let me = null, admin = false, map = null, rend, gTer, gCiv, meMarker;
 const ter = new Map(), civ = new Map(), riep = new Map();
 let persone = [], selTer = null;
+let CONFINE = null; // [[lat,lon]] del confine della congregazione, se presente
+let fondo = null, fondoAttivo = null, maschera = null;
+// mappa stradale o satellite (Esri World Imagery con i nomi delle strade); la scelta resta sul dispositivo
+function impostaFondo(tipo) {
+  if (fondoAttivo) map.removeLayer(fondo[fondoAttivo]);
+  fondoAttivo = tipo; fondo[tipo].addTo(map);
+  if (fondo[tipo].bringToBack) fondo[tipo].bringToBack(); else fondo[tipo].eachLayer(l => l.bringToBack());
+  if (tipo === 'sat') fondo.sat.getLayers()[1].bringToFront();
+  scrivi('territori-fondo', tipo);
+  document.body.classList.toggle('satellite', tipo === 'sat');
+  if (maschera) maschera.setStyle(stileMaschera());
+  const b = $('bSat'); if (b) { b.title = b.ariaLabel = tipo === 'sat' ? 'Mappa stradale' : 'Satellite'; b.classList.toggle('attivo', tipo === 'sat'); }
+}
+const stileMaschera = () => fondoAttivo === 'sat' ? { fillColor: '#0b1418', fillOpacity: .55 } : { fillColor: '#ffffff', fillOpacity: .7 };
+// civici: si mostrano solo quelli dentro il confine della congregazione
+const dentroConfine = c => !CONFINE || pip(c.lat, c.lon, CONFINE);
 
 async function fetchAll(make) {
   const out = [];
@@ -214,7 +233,11 @@ for (const b of document.querySelectorAll('.tab')) b.onclick = () => mostraTab(b
 function initMap() {
   if (map) return;
   map = L.map('map', { preferCanvas: true }).setView(CFG.centroIniziale || [44.519, 12.279], CFG.zoomIniziale || 15);
-  L.tileLayer(TILES, { maxZoom: 20, maxNativeZoom: 19, className: 'tiles', attribution: TILES_ATTR }).addTo(map);
+  fondo = {
+    mappa: L.tileLayer(TILES, { maxZoom: 20, maxNativeZoom: 19, className: 'tiles', attribution: TILES_ATTR }),
+    sat: L.layerGroup([L.tileLayer(SAT, { maxZoom: 20, maxNativeZoom: 19, attribution: SAT_ATTR }), L.tileLayer(SAT_NOMI, { maxZoom: 20, maxNativeZoom: 19, opacity: .9 })])
+  };
+  impostaFondo(leggi('territori-fondo') === 'sat' ? 'sat' : 'mappa');
   map.zoomControl.setPosition('bottomright');
   window.__territori = { map }; // utile per il debug dalla console
   rend = L.canvas({ padding: .5 });
@@ -228,7 +251,6 @@ function initMap() {
   map.on('locationfound', e => { if (meMarker) map.removeLayer(meMarker); meMarker = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map); });
   map.on('locationerror', () => msg('Posizione non disponibile.', true));
 }
-let CONFINE = null; // [[lat,lon]] del confine della congregazione, se presente
 // confine della congregazione e retino sulle zone senza abitazioni (file in dati/, facoltativi)
 async function caricaSfondo() {
   const leggi = async f => { try { const r = await fetch(f); return r.ok ? await r.json() : null; } catch (e) { return null; } };
@@ -238,7 +260,16 @@ async function caricaSfondo() {
   const svg = L.svg({ pane: 'sfondo', padding: .5 });
   if (vuote) for (const p of vuote.poligoni)
     L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map);
-  if (confine) CONFINE = confine.poligono;
+  if (confine) {
+    CONFINE = confine.poligono;
+    // fuori dal confine la mappa si sbiadisce; non si va oltre la zona
+    maschera = L.polygon([[[89, -179], [89, 179], [-89, 179], [-89, -179]], CONFINE], { renderer: svg, interactive: false, stroke: false, ...stileMaschera() }).addTo(map);
+    const b = L.latLngBounds(CONFINE);
+    map.setMaxBounds(b.pad(.25)); map.setMinZoom(Math.max(9, map.getBoundsZoom(b) - 1));
+    for (const [id, c] of civ) if (!c.territorio_id && !dentroConfine(c)) civ.delete(id);
+    if (!CODICE && !selTer) inquadra(b, { padding: [10, 10] });
+    renderCiv();
+  }
   if (confine) L.polygon(confine.poligono, { renderer: svg, interactive: false, fill: false, color: '#13242e', weight: 2.5, opacity: .7, dashArray: '10 6' }).addTo(map);
   const c = svg._container;
   if (c && !c.querySelector('#retino-pat')) {
@@ -249,6 +280,7 @@ async function caricaSfondo() {
   }
 }
 $('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
+$('bSat').onclick = () => impostaFondo(fondoAttivo === 'sat' ? 'mappa' : 'sat');
 $('bReload').onclick = () => loadAll().catch(fail);
 
 async function loadAll() {
@@ -293,7 +325,7 @@ async function loadView() {
   let cs;
   try { cs = await fetchAll(bboxQuery(b.getSouth(), b.getWest(), b.getNorth(), b.getEast())); }
   catch (e) { if (erroreRete(e)) { offline = true; aggiornaNet(); return; } throw e; }
-  for (const c of cs) civ.set(c.id, applicaCoda(c));
+  for (const c of cs) if (c.territorio_id || dentroConfine(c)) civ.set(c.id, applicaCoda(c));
   renderCiv(); renderStats(); salvaCopia(); msg('');
 }
 
@@ -512,13 +544,13 @@ async function cercaVie(testo) {
     // le vocali diventano "_" (una lettera qualsiasi) così "liberta" trova anche "Libertà"; poi si filtra bene qui
     const pattern = '%' + via.replace(/[%_\\]/g, '').replace(/[aeiouàèéìíòóùú']/gi, '_') + '%';
     try {
-      const { data, error } = await sb.from('civici').select('via').ilike('via', pattern).limit(3000);
+      const { data, error } = await sb.from('civici').select('via,lat,lon').ilike('via', pattern).limit(5000);
       if (error) throw error; righe = data;
     } catch (e) { if (!erroreRete(e)) { fail(e); return; } righe = [...civ.values()]; }
   } else righe = [...civ.values()];
   if (id !== cercaN) return; // nel frattempo l'utente ha scritto altro
   const conta = new Map();
-  for (const r of righe) if (senzaAccenti(r.via).includes(chiaveCerca)) conta.set(r.via, (conta.get(r.via) || 0) + 1);
+  for (const r of righe) if (senzaAccenti(r.via).includes(chiaveCerca) && dentroConfine(r)) conta.set(r.via, (conta.get(r.via) || 0) + 1);
   const vie = [...conta].sort((a, b) => (senzaAccenti(a[0]).startsWith(chiaveCerca) ? 0 : 1) - (senzaAccenti(b[0]).startsWith(chiaveCerca) ? 0 : 1) || natCmp(a[0], b[0])).slice(0, 12);
   $('qRes').classList.remove('hidden');
   $('qRes').innerHTML = vie.length
@@ -531,6 +563,7 @@ async function vaiAllaVia(via, num) {
   try { cs = navigator.onLine ? await fetchAll(() => sb.from('civici').select('*').eq('via', via).order('id')) : null; }
   catch (e) { if (!erroreRete(e)) { fail(e); return; } }
   if (!cs) cs = [...civ.values()].filter(c => c.via === via);
+  cs = cs.filter(dentroConfine);
   if (!cs.length) { msg('Nessun civico visibile in questa via.', true); return; }
   for (const c of cs) civ.set(c.id, applicaCoda(c));
   if (gCerca) map.removeLayer(gCerca);

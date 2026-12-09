@@ -100,6 +100,10 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Confine e zone disabitate**: la mappa mostra il confine della congregazione (linea tratteggiata, `dati/confine_congregazione.json`, dalla mappa ufficiale) e un retino grigio sulle zone dove non risultano abitazioni: le aree a più di 60 m da ogni civico con campanelli (`dati/zone_disabitate.json`, calcolato dai civici e dalla stima Istat). Se i file mancano, la mappa resta come prima.
 
+**Solo il territorio della congregazione**: con il confine presente, fuori dal confine la mappa è sbiadita, non si può uscire dalla zona e i civici esterni non si vedono né si trovano con la ricerca (restano nel database, per l'aggiornamento mensile).
+
+**Satellite**: il pulsante con i due livelli a destra passa dalla mappa stradale alle foto satellitari (Esri World Imagery, con i nomi delle strade) e viceversa; la scelta resta sul dispositivo.
+
 **Importare una divisione già pronta**: *Actions → Importa proposta territori* carica i territori di `dati/proposta_territori.json`. Lanciala prima senza spuntare *esegui* (prova: scrive solo nel log cosa farebbe), poi con *esegui*. I territori attuali rimasti senza civici vengono eliminati, tranne quelli con uscite nel registro (opzione *elimina_vuoti*).
 
 **Cerca**: in alto nel pannello scrivi una via (anche senza accenti, es. "liberta") e scegli il risultato: la mappa ci va e cerchia i suoi civici. Con via e numero ("Viale Italia 12", "12/A") va dritto al civico e ti dice in che territorio è. Funziona anche offline sui dati salvati.

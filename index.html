@@ -236,6 +236,8 @@ input[type=number],input[type=text],input[type=email],.regtools input[type=searc
 .leaflet-popup-content select{min-height:40px;margin-top:4px}
 .tiles{filter:saturate(.75) brightness(1.04) contrast(.95)}
 .retino{fill:url(#retino-pat)}
+.fab button.attivo{background:var(--pri);color:#fff}
+body.satellite .lbl{text-shadow:0 0 3px #fff,0 0 3px #fff}
 .lbl{background:rgba(255,255,255,.95);border:0;border-radius:8px;font:800 12px/1.2 Manrope,system-ui;padding:4px 8px;box-shadow:0 2px 8px rgba(0,0,0,.18);color:var(--ink)}
 .lbl:before{display:none}
 .leaflet-popup-content-wrapper{border-radius:14px;box-shadow:var(--sh)}
@@ -306,6 +308,7 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 
   <div class="fab">
     <button id="bLoc" title="Dove sono" aria-label="Dove sono"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <button id="bSat" title="Satellite" aria-label="Satellite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
     <button id="bReload" title="Aggiorna" aria-label="Aggiorna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
   </div>
 

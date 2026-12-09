@@ -2,7 +2,7 @@
 // - App (pagina, script, librerie): prima la rete, se manca usa la copia salvata.
 // - Mappa: conserva le zone già viste (OpenStreetMap vieta di scaricarle in blocco).
 // - Dati Supabase: mai in cache qui; li gestisce l'app (copia locale + coda modifiche).
-const VERSIONE = 'territori-v3';
+const VERSIONE = 'territori-v4';
 const APP = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/supabase.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -54,7 +54,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.hostname === 'tile.openstreetmap.org') { e.respondWith(primaCache(req, 'mappa', MAX_TILE)); return; }
+  if (url.hostname === 'tile.openstreetmap.org' || url.hostname === 'server.arcgisonline.com') { e.respondWith(primaCache(req, 'mappa', MAX_TILE)); return; }
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') { e.respondWith(primaCache(req, 'font')); return; }
   if (url.origin === self.location.origin) { e.respondWith(primaRete(req)); return; }
 });
