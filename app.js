@@ -333,32 +333,15 @@ async function loadView() {
 const nvIcon = L.divIcon({ className: 'nv', iconSize: [22, 22], html: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#d13b3b" stroke="#fff" stroke-width="2"/><rect x="6" y="10.5" width="12" height="3" rx="1" fill="#fff"/></svg>' });
 const colorOf = c => ter.get(c.territorio_id)?.colore || '#51636a';
 function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); renderRiconsegna(); salvaCopia(); controllaScoperti(); }
-// territori: bordo e retino dello stesso colore, uno per territorio (SVG, per poter usare i motivi a righe)
-let rendTer = null;
-function retinoDi(colore) {
-  const c = rendTer && rendTer._container; if (!c) return null;
-  const id = 'tp-' + String(colore || '#d6127e').replace(/[^0-9a-z]/gi, '');
-  if (!c.querySelector('#' + id)) {
-    const ns = 'http://www.w3.org/2000/svg';
-    let defs = c.querySelector('defs'); if (!defs) { defs = document.createElementNS(ns, 'defs'); c.insertBefore(defs, c.firstChild); }
-    const pat = document.createElementNS(ns, 'pattern'), bg = document.createElementNS(ns, 'rect'), ln = document.createElementNS(ns, 'line');
-    pat.setAttribute('id', id); pat.setAttribute('patternUnits', 'userSpaceOnUse'); pat.setAttribute('width', '8'); pat.setAttribute('height', '8'); pat.setAttribute('patternTransform', 'rotate(45)');
-    bg.setAttribute('width', '8'); bg.setAttribute('height', '8'); bg.setAttribute('fill', colore); bg.setAttribute('fill-opacity', '.08');
-    ln.setAttribute('x1', '0'); ln.setAttribute('y1', '0'); ln.setAttribute('x2', '0'); ln.setAttribute('y2', '8'); ln.setAttribute('stroke', colore); ln.setAttribute('stroke-width', '2'); ln.setAttribute('stroke-opacity', '.6');
-    pat.appendChild(bg); pat.appendChild(ln); defs.appendChild(pat);
-  }
-  return id;
-}
 function renderTer() {
   gTer.clearLayers();
-  if (!rendTer) rendTer = L.svg({ padding: .5 });
+  // come Google My Maps: riempimento pieno semitrasparente e bordo dello stesso colore
   for (const t of ter.values()) {
     const r = riep.get(t.id) || { n: 0, c: 0 };
     const sel = t.id === selTer;
-    const p = L.polygon(t.poligono, { renderer: rendTer, color: t.colore, weight: sel ? 4.5 : 2.5, opacity: .95, fillColor: t.colore, fillOpacity: sel ? 1 : .8 }).addTo(gTer)
+    L.polygon(t.poligono, { color: t.colore, weight: sel ? 5 : 3, opacity: 1, fillColor: t.colore, fillOpacity: sel ? .55 : .4 }).addTo(gTer)
       .bindTooltip(`${esc(t.nome)} · ${r.c}`, { permanent: true, direction: 'center', className: 'lbl' })
       .on('click', () => { if (!drawMode && !edit && !iso) apriTerritorio(t.id).catch(fail); });
-    const id = retinoDi(t.colore); if (id && p._path) p._path.style.fill = `url(#${id})`;
   }
 }
 function renderCiv() {
