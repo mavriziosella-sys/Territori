@@ -259,7 +259,7 @@ async function caricaSfondo() {
   map.createPane('sfondo'); map.getPane('sfondo').style.zIndex = 350; map.getPane('sfondo').style.pointerEvents = 'none';
   const svg = L.svg({ pane: 'sfondo', padding: .5 });
   if (vuote) for (const p of vuote.poligoni)
-    L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map);
+    L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#f26b1d', weight: 1.2, opacity: .8, fillOpacity: 1, className: 'retino' }).addTo(map);
   if (confine) {
     CONFINE = confine.poligono;
     // fuori dal confine la mappa si sbiadisce; non si va oltre la zona
@@ -275,8 +275,11 @@ async function caricaSfondo() {
   if (c && !c.querySelector('#retino-pat')) {
     const ns = 'http://www.w3.org/2000/svg', defs = document.createElementNS(ns, 'defs'), pat = document.createElementNS(ns, 'pattern'), ln = document.createElementNS(ns, 'line');
     pat.setAttribute('id', 'retino-pat'); pat.setAttribute('patternUnits', 'userSpaceOnUse'); pat.setAttribute('width', '9'); pat.setAttribute('height', '9'); pat.setAttribute('patternTransform', 'rotate(45)');
-    ln.setAttribute('x1', '0'); ln.setAttribute('y1', '0'); ln.setAttribute('x2', '0'); ln.setAttribute('y2', '9'); ln.setAttribute('stroke', '#6b7a80'); ln.setAttribute('stroke-width', '1.6'); ln.setAttribute('stroke-opacity', '.45');
-    pat.appendChild(ln); defs.appendChild(pat); c.insertBefore(defs, c.firstChild);
+    // retino arancione: righe oblique ben visibili su un velo arancione leggero (si legge sia sulla mappa sia sul satellite)
+    const fondoPat = document.createElementNS(ns, 'rect');
+    fondoPat.setAttribute('width', '9'); fondoPat.setAttribute('height', '9'); fondoPat.setAttribute('fill', '#ff8a2a'); fondoPat.setAttribute('fill-opacity', '.10');
+    ln.setAttribute('x1', '0'); ln.setAttribute('y1', '0'); ln.setAttribute('x2', '0'); ln.setAttribute('y2', '9'); ln.setAttribute('stroke', '#f26b1d'); ln.setAttribute('stroke-width', '2.2'); ln.setAttribute('stroke-opacity', '.75');
+    pat.appendChild(fondoPat); pat.appendChild(ln); defs.appendChild(pat); c.insertBefore(defs, c.firstChild);
   }
 }
 $('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
