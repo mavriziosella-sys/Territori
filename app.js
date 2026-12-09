@@ -770,15 +770,47 @@ const metri = (a, b) => Math.hypot((a.lat - b.lat) * 110540, (a.lon - b.lon) * 1
 const baricentro = cs => ({ lat: cs.reduce((s, c) => s + c.lat, 0) / cs.length, lon: cs.reduce((s, c) => s + c.lon, 0) / cs.length });
 const numeroInt = n => parseInt(String(n)) || 0;
 
-// unione di sezioni confinanti: si tengono solo i lati non condivisi e si richiudono in anelli
+// parte di un anello [[lat,lon]] compresa nella fascia da <= proiezione <= a (Sutherland–Hodgman su due semipiani)
+function tagliaFetta(r, f) {
+  const pr = p => (p[1] - f.c0.lon) * f.kx * f.ax + (p[0] - f.c0.lat) * f.ky * f.ay;
+  const taglia = (pts, dentro, lim) => {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length], vp = pr(p), vq = pr(q), ip = dentro(vp), iq = dentro(vq);
+      if (ip) out.push(p);
+      if (ip !== iq) { const t = (lim - vp) / (vq - vp); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    return out;
+  };
+  let pts = r.slice(0, -1);
+  pts = taglia(pts, v => v >= f.da, f.da);
+  pts = taglia(pts, v => v <= f.a, f.a);
+  return pts.length >= 3 ? pts.concat([pts[0]]) : [];
+}
+
+// unione di sezioni confinanti: si tengono solo i lati non condivisi e si richiudono in anelli.
+// I lati vengono prima spezzati nei vertici degli altri anelli che ci cadono sopra (fette di isolati divisi).
 function unisciSezioni(sezs) {
   const key = p => p[0].toFixed(6) + ',' + p[1].toFixed(6);
+  const vert = new Map();
+  for (const z of sezs) for (const r of z.anelli) for (const p of r) vert.set(key(p), p);
+  const vs = [...vert.values()];
+  const spezza = (p, q) => {
+    const dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy; if (!l2) return [p, q];
+    const mezzo = [];
+    for (const v of vs) {
+      const t = ((v[0] - p[0]) * dx + (v[1] - p[1]) * dy) / l2; if (t <= 1e-9 || t >= 1 - 1e-9) continue;
+      const ex = p[0] + dx * t - v[0], ey = p[1] + dy * t - v[1];
+      if (ex * ex + ey * ey < 1e-14) mezzo.push([t, v]);
+    }
+    return [p, ...mezzo.sort((a, b) => a[0] - b[0]).map(x => x[1]), q];
+  };
   const lati = new Map();
-  for (const z of sezs) for (const r of z.anelli) for (let i = 0; i < r.length - 1; i++) {
+  for (const z of sezs) for (const r0 of z.anelli) for (let i0 = 0; i0 < r0.length - 1; i0++) { const r = spezza(r0[i0], r0[i0 + 1]); for (let i = 0; i < r.length - 1; i++) {
     const a = key(r[i]), b = key(r[i + 1]); if (a === b) continue;
     const kk = a < b ? a + '|' + b : b + '|' + a;
     if (lati.has(kk)) lati.delete(kk); else lati.set(kk, [r[i], r[i + 1]]);
-  }
+  } }
   const da = new Map();
   for (const [a, b] of lati.values()) { const ka = key(a); if (!da.has(ka)) da.set(ka, []); da.get(ka).push(b); }
   const anelli = [];
@@ -789,7 +821,20 @@ function unisciSezioni(sezs) {
   }
   const area = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[1] * q[0] - q[1] * p[0]; }, 0));
   anelli.sort((a, b) => area(b) - area(a));
-  return anelli[0] || null;
+  if (!anelli.length) return null;
+  // i buchi (isolati di altri territori racchiusi dentro) si collegano all'anello esterno con un taglio
+  // di larghezza zero: il confine resta un anello unico e chi sta nel buco resta fuori
+  let esterno = anelli[0];
+  for (const b of anelli.slice(1)) {
+    if (!pip(b[0][0], b[0][1], esterno)) continue;
+    let best = [0, 0], bd = Infinity;
+    for (let i = 0; i < esterno.length; i++) for (let j = 0; j < b.length; j++) {
+      const d = (esterno[i][0] - b[j][0]) ** 2 + (esterno[i][1] - b[j][1]) ** 2; if (d < bd) { bd = d; best = [i, j]; }
+    }
+    const [i, j] = best;
+    esterno = [...esterno.slice(0, i + 1), ...b.slice(j), ...b.slice(0, j + 1), ...esterno.slice(i)];
+  }
+  return esterno;
 }
 
 async function dividiPerIsolati(dentro) {
@@ -809,27 +854,67 @@ async function dividiPerIsolati(dentro) {
     if (best) best.cs.push(c); else perSez.set('sfuso-' + c.id, { z: null, cs: [c] });
   }
 
-  // 2) unità: isolato intero, oppure pezzi per via e lato se l'isolato supera il massimo
+  // 2) unità: isolato intero, oppure fette se l'isolato supera il massimo
   const unita = [];
   for (const g of perSez.values()) {
     const w = g.cs.reduce((s, c) => s + pesoCiv(c), 0);
     if (w <= hi || g.cs.length < 2) { unita.push({ sez: g.z, cs: g.cs, w, intera: true }); continue; }
-    const facce = new Map();
-    for (const c of g.cs) { const k = c.via + '|' + (numeroInt(c.numero) % 2); if (!facce.has(k)) facce.set(k, []); facce.get(k).push(c); }
-    const ord = [...facce.values()].map(cs => cs.sort((a, b) => natCmp(a.numero, b.numero))).sort((a, b) => natCmp(a[0].via, b[0].via));
-    let pezzo = [], pw = 0;
-    const chiudi = () => { if (pezzo.length) unita.push({ sez: g.z, cs: pezzo, w: pw, intera: false }); pezzo = []; pw = 0; };
-    for (const faccia of ord) for (const c of faccia) { if (pw + pesoCiv(c) > obiettivo && pw >= lo) chiudi(); pezzo.push(c); pw += pesoCiv(c); }
+    // isolato troppo grande: fette parallele lungo il lato lungo, così ogni pezzo è una striscia unica
+    const c0 = baricentro(g.cs), kx = 111320 * Math.cos(c0.lat * Math.PI / 180), ky = 110540;
+    const P = g.cs.map(c => [(c.lon - c0.lon) * kx, (c.lat - c0.lat) * ky]);
+    let sxx = 0, syy = 0, sxy = 0; for (const [x, y] of P) { sxx += x * x; syy += y * y; sxy += x * y; }
+    const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ax = Math.cos(ang), ay = Math.sin(ang);
+    const ord = g.cs.map((c, i) => ({ c, t: P[i][0] * ax + P[i][1] * ay })).sort((p, q) => p.t - q.t).map(p => p.c);
+    let pezzo = [], pw = 0, fatti = 0, nch = 0;
+    const proj = c => (c.lon - c0.lon) * kx * ax + (c.lat - c0.lat) * ky * ay, fette = [];
+    const chiudi = () => { if (pezzo.length) { const u = { sez: g.z, cs: pezzo, w: pw, intera: false }; unita.push(u); fette.push(u); } fatti += pw; pezzo = []; pw = 0; };
+    for (const c of ord) { if (pw + pesoCiv(c) > obiettivo && pw >= lo) { chiudi(); nch++; } pezzo.push(c); pw += pesoCiv(c); }
     chiudi();
+    // confini tra le fette: a metà tra l'ultimo civico di una e il primo della successiva
+    for (let i = 0; i < fette.length; i++) {
+      const da = i ? (Math.max(...fette[i - 1].cs.map(proj)) + Math.min(...fette[i].cs.map(proj))) / 2 : -1e9;
+      const a = i < fette.length - 1 ? (Math.max(...fette[i].cs.map(proj)) + Math.min(...fette[i + 1].cs.map(proj))) / 2 : 1e9;
+      fette[i].fetta = { c0, kx, ky, ax, ay, da, a, n: i };
+    }
   }
   unita.forEach((u, i) => { u.i = i; u.c = baricentro(u.cs); u.vicini = new Set(); });
 
-  // 3) vicini: isolati che condividono un vertice; pezzi dello stesso isolato; poi si collegano i gruppi isolati
-  const perVertice = new Map();
-  for (const u of unita) if (u.sez) for (const r of u.sez.anelli) for (const p of r) {
-    const k = p[0].toFixed(6) + ',' + p[1].toFixed(6); if (!perVertice.has(k)) perVertice.set(k, new Set()); perVertice.get(k).add(u.i);
+  // 3) vicini: isolati interi che condividono un lato (non basta un vertice: due isolati che si toccano
+  //    solo in un angolo non formano un territorio unico); i pezzi di un isolato diviso confinano solo con
+  //    la fetta accanto dello stesso isolato e le unità confinanti per almeno 2 m di bordo
+  const kp = p => p[0].toFixed(6) + ',' + p[1].toFixed(6);
+  const perLato = new Map(), sezVicine = new Map();
+  for (const u of unita) if (u.sez && !sezVicine.has(u.sez.id)) {
+    sezVicine.set(u.sez.id, new Map()); // id isolato vicino -> lati in comune
+    for (const r of u.sez.anelli) for (let i = 0; i < r.length - 1; i++) {
+      const a = kp(r[i]), b = kp(r[i + 1]); if (a === b) continue;
+      const k = a < b ? a + '|' + b : b + '|' + a;
+      if (!perLato.has(k)) perLato.set(k, { seg: [r[i], r[i + 1]], ids: new Set() }); perLato.get(k).ids.add(u.sez.id);
+    }
   }
-  for (const set of perVertice.values()) for (const a of set) for (const b of set) if (a !== b) unita[a].vicini.add(b);
+  for (const { seg, ids } of perLato.values()) for (const a of ids) for (const b of ids) if (a !== b) {
+    const m = sezVicine.get(a); if (!m.has(b)) m.set(b, []); m.get(b).push(seg);
+  }
+  // tratto [t0,t1] del lato p→q che cade nella fetta f (tutto il lato se l'isolato è intero)
+  const nellaFetta = (p, q, f, t0, t1) => {
+    if (!f) return [t0, t1];
+    const pr = x => (x[1] - f.c0.lon) * f.kx * f.ax + (x[0] - f.c0.lat) * f.ky * f.ay, vp = pr(p), vq = pr(q);
+    if (Math.abs(vq - vp) < 1e-9) return vp >= f.da && vp <= f.a ? [t0, t1] : [1, 0];
+    let a = (f.da - vp) / (vq - vp), b = (f.a - vp) / (vq - vp); if (a > b) [a, b] = [b, a];
+    return [Math.max(t0, a), Math.min(t1, b)];
+  };
+  const confinano = (u, v) => (sezVicine.get(u.sez.id).get(v.sez.id) || []).some(([p, q]) => {
+    let [t0, t1] = nellaFetta(p, q, u.fetta, 0, 1); [t0, t1] = nellaFetta(p, q, v.fetta, t0, t1);
+    return (t1 - t0) * metri({ lat: p[0], lon: p[1] }, { lat: q[0], lon: q[1] }) > 2; // almeno 2 m di confine in comune
+  });
+  const perSezU = new Map();
+  for (const u of unita) if (u.sez) { if (!perSezU.has(u.sez.id)) perSezU.set(u.sez.id, []); perSezU.get(u.sez.id).push(u); }
+  for (const u of unita) {
+    if (!u.sez) continue;
+    for (const v of perSezU.get(u.sez.id)) if (v !== u && Math.abs(u.fetta.n - v.fetta.n) === 1) u.vicini.add(v.i); // fette accanto
+    for (const id of sezVicine.get(u.sez.id).keys()) for (const v of perSezU.get(id) || [])
+      if (!u.vicini.has(v.i) && confinano(u, v)) { u.vicini.add(v.i); v.vicini.add(u.i); }
+  }
   const gruppo = (start, ok) => { const vis = new Set([start]), st = [start]; while (st.length) { const x = st.pop(); for (const y of unita[x].vicini) if (ok(y) && !vis.has(y)) { vis.add(y); st.push(y); } } return vis; };
   for (;;) { // rende il grafo connesso collegando le componenti più vicine
     const comp = gruppo(0, () => true); if (comp.size === unita.length) break;
@@ -860,7 +945,7 @@ async function dividiPerIsolati(dentro) {
   const confinanti = t => new Set(t.u.flatMap(i => [...unita[i].vicini]).map(j => di[j]).filter(x => x !== terr.indexOf(t)));
   const connesso = (t, senza) => { const resto = t.u.filter(i => i !== senza); if (resto.length <= 1) return true; const set = new Set(resto); return gruppo(resto[0], y => set.has(y)).size === resto.length; };
   const sposta = (i, da, a) => { const x = terr[da], y = terr[a]; x.u = x.u.filter(k => k !== i); x.w -= unita[i].w; y.u.push(i); y.w += unita[i].w; di[i] = a; };
-  for (let giro = 0; giro < 6; giro++) {
+  for (let giro = 0; giro < 30; giro++) {
     let cambiato = false;
     for (const t of vivi().sort((a, b) => a.w - b.w)) {
       if (t.w >= lo || !t.u.length) continue;
@@ -882,6 +967,45 @@ async function dividiPerIsolati(dentro) {
     if (!cambiato) break;
   }
 
+  // 5a) rifinitura: si spostano isolati di confine tra territori vicini finché migliora la forbice,
+  //     senza mai spezzare un territorio
+  const pena = w => w <= 0 ? 0 : Math.max(0, lo - w) * 3 + Math.max(0, w - hi) * 3 + Math.abs(w - obiettivo) * 0.05;
+  for (let passo = 0; passo < 4000; passo++) {
+    let migliore = null, guad = 1e-9;
+    for (const u of unita) {
+      const da = di[u.i]; if (da < 0) continue; const A = terr[da];
+      const verso = new Set([...u.vicini].map(j => di[j]).filter(x => x >= 0 && x !== da));
+      for (const b of verso) {
+        const B = terr[b];
+        const g = pena(A.w) + pena(B.w) - pena(A.w - u.w) - pena(B.w + u.w);
+        if (g > guad && connesso(A, u.i)) { guad = g; migliore = [u.i, da, b]; }
+      }
+    }
+    if (!migliore) break;
+    sposta(...migliore);
+  }
+
+  // 5b) ogni territorio deve essere un pezzo unico: i pezzi staccati passano al territorio confinante
+  for (let giro = 0; giro < 10; giro++) {
+    let mosso = false;
+    for (const t of vivi()) {
+      const ti = terr.indexOf(t), set = new Set(t.u), comps = [];
+      const visti = new Set();
+      for (const i of t.u) if (!visti.has(i)) { const g = gruppo(i, y => set.has(y)); for (const x of g) visti.add(x); comps.push([...g]); }
+      if (comps.length < 2) continue;
+      comps.sort((a, b) => b.reduce((s, i) => s + unita[i].w, 0) - a.reduce((s, i) => s + unita[i].w, 0));
+      for (const comp of comps.slice(1)) {
+        const cw = comp.reduce((s, i) => s + unita[i].w, 0), conta = new Map();
+        for (const i of comp) for (const j of unita[i].vicini) if (di[j] >= 0 && di[j] !== ti) conta.set(di[j], (conta.get(di[j]) || 0) + 1);
+        const scelte = [...conta.keys()].sort((a, b) => ((terr[a].w + cw > hi) - (terr[b].w + cw > hi)) || (conta.get(b) - conta.get(a)) || (terr[a].w - terr[b].w));
+        if (!scelte.length) continue;
+        for (const i of comp) sposta(i, ti, scelte[0]);
+        mosso = true;
+      }
+    }
+    if (!mosso) break;
+  }
+
   // 6) creazione: nomi in ordine da nord a sud, confini = unione degli isolati interi
   const finali = vivi().sort((a, b) => { const A = baricentro(a.u.map(i => unita[i].c)), B = baricentro(b.u.map(i => unita[i].c)); return (B.lat - A.lat) || (A.lon - B.lon); });
   const vecchi = new Set(civs.map(c => c.territorio_id).filter(Boolean));
@@ -894,8 +1018,10 @@ async function dividiPerIsolati(dentro) {
     const sezTutte = new Map(); for (const u of us) if (u.sez) sezTutte.set(u.sez.id, u.sez);
     // una sezione conta come intera se tutti i suoi pezzi sono in questo territorio
     const intere = [...sezTutte.values()].filter(z => unita.filter(u => u.sez === z).every(u => di[u.i] === di[T.u[0]]));
-    let poligono = intere.length ? unisciSezioni(intere) : null;
-    if (!poligono || intere.length < sezTutte.size * 0.5) poligono = hull(cs.map(c => [c.lat, c.lon]));
+    // isolati divisi: solo la fetta di questo territorio
+    const pezzi = us.filter(u => u.fetta && !intere.includes(u.sez)).map(u => ({ anelli: u.sez.anelli.map(r => tagliaFetta(r, u.fetta)).filter(r => r.length >= 4) }));
+    let poligono = intere.length + pezzi.length ? unisciSezioni(intere.concat(pezzi)) : null;
+    if (!poligono) poligono = hull(cs.map(c => [c.lat, c.lon]));
     const t = await nuovoTerritorio(poligono, `Territorio ${++n}`);
     await assegna(t.id, cs.map(c => c.id));
     if (T.w >= lo && T.w <= hi) dentroForbice++;
