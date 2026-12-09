@@ -2,10 +2,11 @@
 // - App (pagina, script, librerie): prima la rete, se manca usa la copia salvata.
 // - Mappa: conserva le zone già viste (OpenStreetMap vieta di scaricarle in blocco).
 // - Dati Supabase: mai in cache qui; li gestisce l'app (copia locale + coda modifiche).
-const VERSIONE = 'territori-v2';
+const VERSIONE = 'territori-v3';
 const APP = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/supabase.js',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'dati/confine_congregazione.json', 'dati/zone_disabitate.json'];
 const MAX_TILE = 4000;
 
 self.addEventListener('install', e => {

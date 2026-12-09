@@ -201,7 +201,8 @@ def stima(righe, sezioni, griglia_sez, edifici=None, base="abitazioni", raggio_m
         for i in sorted(range(k), key=lambda i: quote[i] - base_int[i], reverse=True)[:resto]:
             base_int[i] += 1
         for r, n in zip(civs, base_int):
-            risultato[r["chiave"]] = 1 + n
+            # sezione senza abitazioni per l'Istat (porto, zone industriali, spiagge): nessun campanello
+            risultato[r["chiave"]] = 0 if totale == 0 and s.get("abi") == 0 else 1 + n
     for r in fuori:
         risultato[r["chiave"]] = 1
     info = {"sezioni_usate": len(per_sez), "civici_fuori_sezioni": len(fuori),

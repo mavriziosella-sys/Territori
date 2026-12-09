@@ -183,6 +183,7 @@ function initMap() {
   window.__territori = { map }; // utile per il debug dalla console
   rend = L.canvas({ padding: .5 });
   gTer = L.layerGroup().addTo(map); gCiv = L.layerGroup().addTo(map);
+  caricaSfondo();
   let t; map.on('moveend', () => { if (!admin) return; clearTimeout(t); t = setTimeout(() => loadView().then(() => { if (iso) disegnaIso(); }).catch(fail), 400); });
   map.on('click', onMapClick);
   const etichette = () => map.getContainer().classList.toggle('pochi-dettagli', map.getZoom() < 16);
@@ -190,6 +191,24 @@ function initMap() {
   map.on('dblclick', () => { if (drawMode) { verts.pop(); finishDraw(); } });
   map.on('locationfound', e => { if (meMarker) map.removeLayer(meMarker); meMarker = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map); });
   map.on('locationerror', () => msg('Posizione non disponibile.', true));
+}
+// confine della congregazione e retino sulle zone senza abitazioni (file in dati/, facoltativi)
+async function caricaSfondo() {
+  const leggi = async f => { try { const r = await fetch(f); return r.ok ? await r.json() : null; } catch (e) { return null; } };
+  const [confine, vuote] = await Promise.all([leggi('dati/confine_congregazione.json'), leggi('dati/zone_disabitate.json')]);
+  if (!confine && !vuote) return;
+  map.createPane('sfondo'); map.getPane('sfondo').style.zIndex = 350; map.getPane('sfondo').style.pointerEvents = 'none';
+  const svg = L.svg({ pane: 'sfondo', padding: .5 });
+  if (vuote) for (const p of vuote.poligoni)
+    L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map);
+  if (confine) L.polygon(confine.poligono, { renderer: svg, interactive: false, fill: false, color: '#13242e', weight: 2.5, opacity: .7, dashArray: '10 6' }).addTo(map);
+  const c = svg._container;
+  if (c && !c.querySelector('#retino-pat')) {
+    const ns = 'http://www.w3.org/2000/svg', defs = document.createElementNS(ns, 'defs'), pat = document.createElementNS(ns, 'pattern'), ln = document.createElementNS(ns, 'line');
+    pat.setAttribute('id', 'retino-pat'); pat.setAttribute('patternUnits', 'userSpaceOnUse'); pat.setAttribute('width', '9'); pat.setAttribute('height', '9'); pat.setAttribute('patternTransform', 'rotate(45)');
+    ln.setAttribute('x1', '0'); ln.setAttribute('y1', '0'); ln.setAttribute('x2', '0'); ln.setAttribute('y2', '9'); ln.setAttribute('stroke', '#6b7a80'); ln.setAttribute('stroke-width', '1.6'); ln.setAttribute('stroke-opacity', '.45');
+    pat.appendChild(ln); defs.appendChild(pat); c.insertBefore(defs, c.firstChild);
+  }
 }
 $('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
 $('bReload').onclick = () => loadAll().catch(fail);
