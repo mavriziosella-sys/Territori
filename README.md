@@ -68,6 +68,7 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 ---
 
 ## Aggiornamenti del database
+- **Aggiornamento 5** (link personale del territorio e riconsegna): esegui una volta [`supabase/aggiornamento_5.sql`](supabase/aggiornamento_5.sql), dopo il 4.
 - **Aggiornamento 4** (registro delle uscite e statistiche): esegui una volta [`supabase/aggiornamento_4.sql`](supabase/aggiornamento_4.sql).
 - **Aggiornamento 3** (civici "non visitare"): [`supabase/aggiornamento_3.sql`](supabase/aggiornamento_3.sql).
 - **Aggiornamento 2** (percentuale di civici verificati): esegui una volta [`supabase/aggiornamento_2.sql`](supabase/aggiornamento_2.sql) nell'SQL Editor.
@@ -103,7 +104,7 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Cerca**: in alto nel pannello scrivi una via (anche senza accenti, es. "liberta") e scegli il risultato: la mappa ci va e cerchia i suoi civici. Con via e numero ("Viale Italia 12", "12/A") va dritto al civico e ti dice in che territorio è. Funziona anche offline sui dati salvati.
 
-**Registro delle uscite (admin)**: nel dettaglio di un territorio, *Assegna* (nome e data) quando qualcuno lo prende e *Segna rientro* quando lo riporta. Sulle schede compare lo stato (in uscita, rientrato da…, mai lavorato, fermo da oltre un anno).
+**Registro delle uscite (admin)**: nel dettaglio di un territorio, *Assegna* (nome e data) quando qualcuno lo prende. Poi **📤 Invia il link**: la persona riceve (WhatsApp o altro) un link personale che apre solo quel territorio, con mappa, elenco dei civici e campanelli da segnare, e il pulsante **Riconsegna il territorio** (con note facoltative). La riconsegna scrive la data di rientro nel registro e nelle statistiche; dopo, il link resta in sola lettura. *Segna rientro* resta per chi riconsegna a voce. Sulle schede compare lo stato (in uscita, rientrato da…, mai lavorato, fermo da oltre un anno).
 
 **Registro (admin)**: nella finestra 📊, scheda *Registro*: tabella di tutte le uscite (territorio, persona, data uscita, data rientro, giorni, note), modificabile direttamente nelle celle, con filtro, ordinamento, aggiunta di righe ed *Esporta Excel*. **Importa da Excel/CSV** carica lo storico: si scelgono le colonne (territorio per nome o numero, persona, uscita, rientro, note); date come 31/12/2024, 31-12-24 o 2024-12-31; righe doppie, date impossibili e territori non riconosciuti vengono saltati e segnalati.
 

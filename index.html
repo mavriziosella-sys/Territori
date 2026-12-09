@@ -30,6 +30,10 @@ button{cursor:pointer}
 .hidden{display:none!important}
 body.aperta .solo-login{display:none!important}
 .admin-only{display:none}
+.solo-link{display:none}
+body.link .solo-link{display:revert}
+body.link #bBack{display:none}
+body:not(.admin) .admin-only{display:none!important}
 body.admin .admin-only{display:revert}
 
 /* ---------- layout ---------- */
@@ -357,6 +361,7 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
             <div class="kpi"><b id="kCamp">0</b><span>campanelli</span></div>
             <div class="kpi"><b id="kVer">0%</b><span>verificati</span></div>
           </div>
+          <div id="dRiconsegna" class="solo-link"></div>
           <div class="row">
             <button class="btn" id="bPrint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/></svg>Stampa / PDF</button>
             <button class="btn" id="bCsv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>Excel</button>

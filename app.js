@@ -21,13 +21,15 @@ const show = v => { for (const id of ['vLogin', 'vSetup', 'vApp']) $(id).classLi
 
 if (!CFG.supabaseUrl || CFG.supabaseUrl.startsWith('INCOLLA')) { show('vSetup'); throw new Error('config mancante'); }
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+// link personale di un territorio (?t=codice): chi lo apre vede solo quel territorio e può riconsegnarlo
+const CODICE = (new URLSearchParams(location.search).get('t') || '').trim() || null;
 
 // ---------------- offline: copia locale dei dati e coda delle modifiche ----------------
-const K_COPIA = 'territori-copia-v1', K_CODA = 'territori-coda-v1';
+const K_COPIA = CODICE ? 'territori-link-' + CODICE : 'territori-copia-v1', K_CODA = CODICE ? 'territori-coda-link-' + CODICE : 'territori-coda-v1';
 const leggi = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 const scrivi = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 let coda = leggi(K_CODA) || {}; // { idCivico: campanelli }
-const K_CODA_NV = 'territori-coda-nv-v1';
+const K_CODA_NV = CODICE ? 'territori-coda-nv-link-' + CODICE : 'territori-coda-nv-v1';
 let codaNv = leggi(K_CODA_NV) || {}; // { idCivico: true/false }
 let offline = !navigator.onLine;
 const erroreRete = e => !navigator.onLine || e instanceof TypeError || /fetch|network|Load failed/i.test(e?.message || '');
@@ -97,7 +99,11 @@ async function fetchAll(make) {
     if (data.length < 1000) return out;
   }
 }
-async function rpc(name, args) { const { data, error } = await sb.rpc(name, args); if (error) throw error; return data; }
+async function rpc(name, args) {
+  if (CODICE && name === 'imposta_campanelli') { name = 'campanelli_codice'; args = { p_codice: CODICE, ...args }; }
+  else if (CODICE && name === 'imposta_non_visitare') { name = 'non_visitare_codice'; args = { p_codice: CODICE, ...args }; }
+  const { data, error } = await sb.rpc(name, args); if (error) throw error; return data;
+}
 
 // ---------------- accesso ----------------
 $('fLogin').onsubmit = async e => {
@@ -110,7 +116,11 @@ $('fLogin').onsubmit = async e => {
 $('bLogout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
 let started = false;
-if (CFG.senzaLogin) {
+if (CODICE) {
+  started = true;
+  $('bLogout').classList.add('hidden');
+  startLink().catch(fail);
+} else if (CFG.senzaLogin) {
   started = true;
   $('bLogout').classList.add('hidden');
   start(null).catch(fail);
@@ -118,6 +128,32 @@ if (CFG.senzaLogin) {
   if (session && !started) { started = true; start(session).catch(fail); }
   if (!session) { started = false; show('vLogin'); }
 });
+
+async function startLink() {
+  me = { id: null, nome: '', ruolo: 'link' }; admin = false;
+  document.body.classList.add('link');
+  $('hTer').textContent = 'Il tuo territorio';
+  $('who').textContent = 'Territorio assegnato';
+  show('vApp'); initMap(); await loadAll();
+  if (ter.size) await apriTerritorio([...ter.keys()][0]);
+}
+async function loadLink() {
+  msg('Carico…');
+  const d = await rpc('territorio_per_codice', { p_codice: CODICE });
+  if (!d) { ter.clear(); civ.clear(); uscite = []; renderAll(); msg('Link non valido: chiedi un nuovo link a chi gestisce i territori.', true); return; }
+  ter.clear(); ter.set(d.territorio.id, d.territorio);
+  civ.clear(); for (const c of d.civici || []) civ.set(c.id, applicaCoda(c));
+  uscite = [d.assegnazione]; riepLocale();
+  $('who').textContent = d.assegnazione.persona;
+  renderAll(); msg('');
+}
+function riepLocale() {
+  riep.clear();
+  for (const t of ter.values()) {
+    const cs = [...civ.values()].filter(c => c.territorio_id === t.id);
+    riep.set(t.id, { n: cs.length, c: cs.reduce((s, c) => s + (c.non_visitare ? 0 : c.campanelli), 0), v: cs.filter(c => c.campanelli_manuale).length, nv: cs.filter(c => c.non_visitare).length });
+  }
+}
 
 async function start(session) {
   if (!session) { // modalità aperta: tutti amministratori, nessun profilo personale
@@ -227,6 +263,7 @@ async function loadAll() {
   }
 }
 async function loadAllRete() {
+  if (CODICE) return loadLink();
   msg('Carico…');
   const ts = await fetchAll(() => sb.from('territori').select('*').order('id'));
   ter.clear(); for (const t of ts) ter.set(t.id, t);
@@ -243,6 +280,7 @@ async function loadAllRete() {
   renderAll(); msg('');
 }
 async function loadRiepilogo() {
+  if (CODICE) { riepLocale(); return; }
   const r = await rpc('riepilogo_territori');
   riep.clear(); for (const x of r || []) riep.set(x.territorio_id, { n: +x.civici, c: +x.campanelli, v: x.verificati == null ? null : +x.verificati, nv: +(x.non_visitare || 0) });
 }
@@ -262,7 +300,7 @@ async function loadView() {
 // ---------------- disegno ----------------
 const nvIcon = L.divIcon({ className: 'nv', iconSize: [22, 22], html: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#d13b3b" stroke="#fff" stroke-width="2"/><rect x="6" y="10.5" width="12" height="3" rx="1" fill="#fff"/></svg>' });
 const colorOf = c => ter.get(c.territorio_id)?.colore || '#51636a';
-function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); salvaCopia(); controllaScoperti(); }
+function renderAll() { renderTer(); renderCiv(); renderTable(); renderStats(); renderCivList(); renderPersone(); renderRiconsegna(); salvaCopia(); controllaScoperti(); }
 function renderTer() {
   gTer.clearLayers();
   for (const t of ter.values()) {
@@ -1199,7 +1237,8 @@ function renderUscite() {
   const st = statoTerritorio(t.id), nomi = [...new Set(uscite.map(u => u.persona))].sort(natCmp);
   const stato = st.aperta
     ? `<div class="stato fuori">In uscita a <b>${esc(st.aperta.persona)}</b> dal ${dataIt(st.aperta.uscita)} · ${durataTxt(giorni(st.aperta.uscita))}${st.aperta.note ? `<br>📝 ${esc(st.aperta.note)}` : ''}</div>
-       <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><button class="btn pri" type="submit">Segna rientro</button></form>`
+       ${st.aperta.codice ? `<div class="row"><button class="btn pri" type="button" data-invia="${st.aperta.id}">📤 Invia il link a ${esc(st.aperta.persona)}</button><button class="btn" type="button" data-copia="${st.aperta.id}">Copia link</button></div><p class="hint">Con il link vede solo questo territorio, segna i campanelli e lo riconsegna da solo.</p>` : '<p class="hint">Per mandare il link personale esegui una volta <code>supabase/aggiornamento_5.sql</code> in Supabase.</p>'}
+       <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><button class="btn" type="submit">Segna rientro</button></form>`
     : `<div class="stato">Disponibile${st.ultimoRientro ? ` · rientrato il ${dataIt(st.ultimoRientro)} (${durataTxt(st.fermo)} fa)` : ' · mai lavorato'}</div>
        <form id="fUscita"><input type="text" id="dPersona" list="nomiPersone" placeholder="Assegna a… (nome)" required maxlength="60" aria-label="Persona"><datalist id="nomiPersone">${nomi.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
        <input type="date" id="dUscita" value="${oggiISO()}" max="${oggiISO()}" aria-label="Data di uscita"><input type="text" id="dNote" placeholder="Note (facoltative)" maxlength="300" aria-label="Note"><button class="btn pri" type="submit">Assegna</button></form>`;
@@ -1208,7 +1247,7 @@ function renderUscite() {
   if ($('fUscita')) $('fUscita').onsubmit = async e => {
     e.preventDefault(); if (!serveRete()) return;
     const persona = $('dPersona').value.trim(), data = $('dUscita').value || oggiISO(), note = $('dNote').value.trim() || null; if (!persona) return;
-    try { const { data: r, error } = await sb.from('assegnazioni').insert({ territorio_id: t.id, persona, uscita: data, note }).select().single(); if (error) throw error; uscite.unshift(r); renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} assegnato a ${persona} ✓`); }
+    try { const { data: r, error } = await sb.from('assegnazioni').insert({ territorio_id: t.id, persona, uscita: data, note }).select().single(); if (error) throw error; uscite.unshift(r); renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} assegnato a ${persona} ✓${r.codice ? ' · ora mandagli il link' : ''}`); }
     catch (x) { fail(x); }
   };
   if ($('fRientro')) $('fRientro').onsubmit = async e => {
@@ -1218,7 +1257,46 @@ function renderUscite() {
     catch (x) { fail(x); }
   };
 }
+// ---------------- link personale e riconsegna ----------------
+const urlLink = codice => location.origin + location.pathname + '?t=' + encodeURIComponent(codice);
+function testoLink(t, a) {
+  return `Ciao ${a.persona}, ti è stato assegnato il territorio ${t.nome}. Lo trovi qui, con la mappa e l'elenco dei civici: ${urlLink(a.codice)}\nQuando lo hai finito, apri lo stesso link e tocca "Riconsegna il territorio".`;
+}
+async function inviaLink(t, a) {
+  const testo = testoLink(t, a);
+  if (navigator.share) { try { await navigator.share({ title: t.nome, text: testo }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  window.open('https://wa.me/?text=' + encodeURIComponent(testo), '_blank', 'noopener');
+}
+async function copiaLink(a) {
+  try { await navigator.clipboard.writeText(urlLink(a.codice)); msg('Link copiato ✓'); }
+  catch (e) { prompt('Copia il link:', urlLink(a.codice)); }
+}
+function renderRiconsegna() {
+  const box = $('dRiconsegna'); if (!box) return;
+  if (!CODICE) { box.innerHTML = ''; return; }
+  const a = uscite[0];
+  if (!a) { box.innerHTML = ''; return; }
+  box.innerHTML = a.rientro
+    ? `<div class="usc"><div class="stato">Territorio riconsegnato il ${dataIt(a.rientro)}. Grazie!</div></div>`
+    : `<div class="usc"><div class="stato fuori">Assegnato a <b>${esc(a.persona)}</b> dal ${dataIt(a.uscita)} · ${durataTxt(giorni(a.uscita))}</div>
+       <form id="fRiconsegna"><input type="text" id="rcNote" placeholder="Note per chi gestisce i territori (facoltative)" maxlength="300" aria-label="Note"><button class="btn pri" type="submit">Riconsegna il territorio</button></form></div>`;
+  if ($('fRiconsegna')) $('fRiconsegna').onsubmit = async e => {
+    e.preventDefault(); if (!serveRete()) return;
+    if (!confirm('Riconsegnare il territorio? Dopo non potrai più modificarlo da questo link.')) return;
+    try {
+      const d = await rpc('riconsegna_territorio', { p_codice: CODICE, p_note: $('rcNote').value.trim() || null });
+      a.rientro = d || oggiISO(); salvaCopia(); renderRiconsegna(); msg('Territorio riconsegnato ✓ Grazie!');
+    } catch (x) { fail(/riconsegna_territorio/.test(x?.message || '') ? 'manca l\'aggiornamento 5 del database (vedi README)' : x); }
+  };
+}
+
 $('dUscite').addEventListener('click', async e => {
+  const inv = e.target.closest('[data-invia]'), cop = e.target.closest('[data-copia]');
+  if (inv || cop) {
+    const a = uscite.find(u => u.id === +(inv || cop).dataset[inv ? 'invia' : 'copia']), t = a && ter.get(a.territorio_id);
+    if (a && t) inv ? inviaLink(t, a) : copiaLink(a);
+    return;
+  }
   const id = +e.target.closest('[data-delusc]')?.dataset.delusc; if (!id || !serveRete()) return;
   if (!confirm('Eliminare questa uscita dal registro?')) return;
   try { const { error } = await sb.from('assegnazioni').delete().eq('id', id); if (error) throw error; uscite = uscite.filter(u => u.id !== id); renderUscite(); renderTable(); salvaCopia(); }
