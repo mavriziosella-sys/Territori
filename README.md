@@ -101,6 +101,8 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Registro delle uscite (admin)**: nel dettaglio di un territorio, *Assegna* (nome e data) quando qualcuno lo prende e *Segna rientro* quando lo riporta. Sulle schede compare lo stato (in uscita, rientrato da…, mai lavorato, fermo da oltre un anno).
 
+**Registro (admin)**: nella finestra 📊, scheda *Registro*: tabella di tutte le uscite (territorio, persona, data uscita, data rientro, giorni, note), modificabile direttamente nelle celle, con filtro, ordinamento, aggiunta di righe ed *Esporta Excel*. **Importa da Excel/CSV** carica lo storico: si scelgono le colonne (territorio per nome o numero, persona, uscita, rientro, note); date come 31/12/2024, 31-12-24 o 2024-12-31; righe doppie, date impossibili e territori non riconosciuti vengono saltati e segnalati.
+
 **Statistiche (admin)**: pulsante 📊 in alto. Uscite per mese, quanto resta fuori un territorio, tempo medio con una persona, copertura degli ultimi 12 mesi, tempo per lavorare tutti i territori, territori da assegnare per primi, uscite aperte da più di 4 mesi, tabella dei territori ordinabile (uscite totali, ultimi 12 mesi, tempo medio, fermo da…) e tabella per persona. *Esporta Excel* scarica tutto.
 
 **Navigatore**: ogni territorio ha l'icona 🧭 e, nel dettaglio, il pulsante *Google Maps* (su iPhone anche *Mappe di Apple*) che apre il navigatore verso il civico più centrale del territorio. Toccando un civico sulla mappa, *Portami qui* porta a quel civico.

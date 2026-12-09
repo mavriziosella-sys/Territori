@@ -62,7 +62,7 @@ body.admin .admin-only{display:revert}
 .btn.full{width:100%}
 .btn:disabled{opacity:.5;cursor:default}
 .btn svg{width:18px;height:18px}
-input[type=number],input[type=text],input[type=email],select{min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);width:100%}
+input[type=number],input[type=text],input[type=email],.regtools input[type=search],select{min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);width:100%}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .row>*{flex:1 1 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
@@ -162,6 +162,24 @@ input[type=number],input[type=text],input[type=email],select{min-height:44px;pad
 .dhd{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px max(5vw,16px);background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .dhd h2{margin:0;font-size:24px;font-weight:800}
 .dbody{flex:1;overflow-y:auto;padding:18px max(5vw,16px) 40px}
+.seg{display:flex;background:var(--soft);border-radius:12px;padding:4px;gap:4px}
+.seg button{border:0;background:none;padding:8px 14px;border-radius:9px;font-weight:700;font-size:14px;color:var(--mute)}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.regadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.regadd select{flex:1 1 160px;width:auto}.regadd input[type=text]{flex:1 1 150px}#raNote{flex:2 1 220px}
+.lab{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);font-weight:700}
+.regadd input[type=date],.regtab input[type=date]{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:4px 8px;background:#fff;font-size:14px}
+.regtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.regtools input[type=search]{flex:2 1 220px;width:auto}.regtools select{flex:0 1 150px;width:auto}
+.regtab td{padding:4px 4px;vertical-align:middle}
+.regtab input[type=text]{min-height:38px;border:1px solid transparent;border-radius:8px;padding:4px 8px;font-size:14px;background:transparent;width:100%}
+.regtab input[type=text]:hover,.regtab input:focus{border-color:var(--line);background:#fff}
+.regtab input[type=date]{border-color:transparent;background:transparent}.regtab input[type=date]:hover,.regtab input[type=date]:focus{border-color:var(--line);background:#fff}
+.regtab select{min-height:38px;border:1px solid transparent;background:transparent;font-weight:700;font-size:14px;padding:4px 6px;width:auto;max-width:180px}
+.regtab select:hover,.regtab select:focus{border-color:var(--line);background:#fff}
+.regtab tr.aperta td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+.regtab .salvato{animation:salv .9s}
+@keyframes salv{0%{background:var(--ok-soft)}100%{background:transparent}}
 .kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:18px}
 .ktile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
 .ktile b{display:block;font-size:30px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums}
@@ -390,8 +408,31 @@ td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 
 <div id="dash" class="dash hidden" role="dialog" aria-modal="true" aria-labelledby="dashT">
   <div class="dhd"><div><h2 id="dashT">Statistiche</h2><p class="hint" id="dashSub"></p></div>
+    <div class="seg" role="tablist"><button class="on" data-vista="stat" role="tab">📊 Statistiche</button><button data-vista="reg" role="tab">📋 Registro</button></div>
     <div class="row" style="margin:0;flex:none"><button class="btn" id="dashCsv">Esporta Excel</button><button class="btn pri" id="dashX">Chiudi</button></div></div>
   <div class="dbody" id="dashBody"></div>
+  <div class="dbody hidden" id="regBody">
+    <div class="dcard" style="margin-bottom:14px">
+      <h3>Nuova uscita</h3>
+      <form class="regadd" id="regAdd">
+        <select id="raTer" required aria-label="Territorio"></select>
+        <input type="text" id="raPers" list="nomiPersone2" placeholder="Persona" required maxlength="60" aria-label="Persona"><datalist id="nomiPersone2"></datalist>
+        <label class="lab">Uscita <input type="date" id="raUsc" required></label>
+        <label class="lab">Rientro <input type="date" id="raRie"></label>
+        <input type="text" id="raNote" placeholder="Note" maxlength="300" aria-label="Note">
+        <button class="btn pri" type="submit">Aggiungi</button>
+      </form>
+    </div>
+    <div class="dcard">
+      <div class="regtools">
+        <input type="search" id="regQ" placeholder="Filtra per territorio, persona o note" aria-label="Filtra il registro">
+        <select id="regStato" aria-label="Stato"><option value="">Tutte</option><option value="aperte">In corso</option><option value="chiuse">Concluse</option></select>
+        <label class="btn" for="regFile" style="cursor:pointer">Importa da Excel/CSV</label><input type="file" id="regFile" accept=".csv,.txt" class="hidden">
+      </div>
+      <p class="hint" id="regInfo"></p>
+      <div class="scroll"><table class="dtab regtab" id="regTab"></table></div>
+    </div>
+  </div>
 </div>
 
 <div id="printArea" aria-hidden="true">

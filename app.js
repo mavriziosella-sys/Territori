@@ -1051,17 +1051,17 @@ function renderUscite() {
   if (!usciteOk) { box.innerHTML = '<div class="usc"><h4>Uscite</h4><p class="hint">Per il registro delle uscite esegui una volta <code>supabase/aggiornamento_4.sql</code> in Supabase.</p></div>'; return; }
   const st = statoTerritorio(t.id), nomi = [...new Set(uscite.map(u => u.persona))].sort(natCmp);
   const stato = st.aperta
-    ? `<div class="stato fuori">In uscita a <b>${esc(st.aperta.persona)}</b> dal ${dataIt(st.aperta.uscita)} · ${durataTxt(giorni(st.aperta.uscita))}</div>
+    ? `<div class="stato fuori">In uscita a <b>${esc(st.aperta.persona)}</b> dal ${dataIt(st.aperta.uscita)} · ${durataTxt(giorni(st.aperta.uscita))}${st.aperta.note ? `<br>📝 ${esc(st.aperta.note)}` : ''}</div>
        <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><button class="btn pri" type="submit">Segna rientro</button></form>`
     : `<div class="stato">Disponibile${st.ultimoRientro ? ` · rientrato il ${dataIt(st.ultimoRientro)} (${durataTxt(st.fermo)} fa)` : ' · mai lavorato'}</div>
        <form id="fUscita"><input type="text" id="dPersona" list="nomiPersone" placeholder="Assegna a… (nome)" required maxlength="60" aria-label="Persona"><datalist id="nomiPersone">${nomi.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-       <input type="date" id="dUscita" value="${oggiISO()}" max="${oggiISO()}" aria-label="Data di uscita"><button class="btn pri" type="submit">Assegna</button></form>`;
+       <input type="date" id="dUscita" value="${oggiISO()}" max="${oggiISO()}" aria-label="Data di uscita"><input type="text" id="dNote" placeholder="Note (facoltative)" maxlength="300" aria-label="Note"><button class="btn pri" type="submit">Assegna</button></form>`;
   const storico = st.us.filter(u => u !== st.aperta).slice(0, 12);
-  box.innerHTML = `<div class="usc"><h4>Uscite (${st.us.length})</h4>${stato}${storico.length ? `<ol>${storico.map(u => `<li><div><b>${esc(u.persona)}</b> <span>${dataIt(u.uscita)} → ${dataIt(u.rientro)} · ${durataTxt(giorni(u.uscita, u.rientro))}</span></div><button class="icon" data-delusc="${u.id}" title="Elimina dal registro" aria-label="Elimina uscita">✕</button></li>`).join('')}</ol>` : ''}</div>`;
+  box.innerHTML = `<div class="usc"><h4>Uscite (${st.us.length})</h4>${stato}${storico.length ? `<ol>${storico.map(u => `<li><div><b>${esc(u.persona)}</b> <span>${dataIt(u.uscita)} → ${dataIt(u.rientro)} · ${durataTxt(giorni(u.uscita, u.rientro))}</span>${u.note ? `<br><span>📝 ${esc(u.note)}</span>` : ''}</div><button class="icon" data-delusc="${u.id}" title="Elimina dal registro" aria-label="Elimina uscita">✕</button></li>`).join('')}</ol>` : ''}</div>`;
   if ($('fUscita')) $('fUscita').onsubmit = async e => {
     e.preventDefault(); if (!serveRete()) return;
-    const persona = $('dPersona').value.trim(), data = $('dUscita').value || oggiISO(); if (!persona) return;
-    try { const { data: r, error } = await sb.from('assegnazioni').insert({ territorio_id: t.id, persona, uscita: data }).select().single(); if (error) throw error; uscite.unshift(r); renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} assegnato a ${persona} ✓`); }
+    const persona = $('dPersona').value.trim(), data = $('dUscita').value || oggiISO(), note = $('dNote').value.trim() || null; if (!persona) return;
+    try { const { data: r, error } = await sb.from('assegnazioni').insert({ territorio_id: t.id, persona, uscita: data, note }).select().single(); if (error) throw error; uscite.unshift(r); renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} assegnato a ${persona} ✓`); }
     catch (x) { fail(x); }
   };
   if ($('fRientro')) $('fRientro').onsubmit = async e => {
@@ -1175,10 +1175,20 @@ $('dashBody').addEventListener('click', e => {
   const a = e.target.closest('[data-apri]');
   if (a) { e.preventDefault(); $('dash').classList.add('hidden'); apriTerritorio(+a.dataset.apri).catch(fail); }
 });
-$('bDash').onclick = () => apriDashboard();
+let vista = 'stat';
+function mostraVista(v) {
+  vista = v;
+  for (const b of document.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.vista === v);
+  $('dashBody').classList.toggle('hidden', v !== 'stat'); $('regBody').classList.toggle('hidden', v !== 'reg');
+  $('dashT').textContent = v === 'stat' ? 'Statistiche' : 'Registro delle uscite';
+  if (v === 'stat') apriDashboard(); else renderRegistro();
+}
+for (const b of document.querySelectorAll('.seg button')) b.onclick = () => mostraVista(b.dataset.vista);
+$('bDash').onclick = () => { if (!usciteOk) { msg('Per statistiche e registro esegui prima supabase/aggiornamento_4.sql in Supabase.', true); return; } $('dash').classList.remove('hidden'); mostraVista(vista); };
 $('dashX').onclick = () => $('dash').classList.add('hidden');
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('dash').classList.contains('hidden')) $('dash').classList.add('hidden'); });
 $('dashCsv').onclick = () => {
+  if (vista === 'reg') { esportaRegistro(); return; }
   const q = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const righe = [['Territorio', 'Uscite totali', 'Ultimi 12 mesi', 'Tempo medio (giorni)', 'Ultima uscita', 'Ultimo rientro', 'Fermo da (giorni)', 'In uscita a', 'Dal', 'Campanelli', '% verificati']]
     .concat(dashRighe.map(r => [r.nome, r.n, r.n12, r.durata ?? '', dataIt(r.ultima), dataIt(r.rientro), r.aperta ? '' : r.fermo ?? 'mai', r.aperta?.persona || '', dataIt(r.aperta?.uscita), r.camp, r.ver ?? '']))
@@ -1187,6 +1197,127 @@ $('dashCsv').onclick = () => {
   const blob = new Blob(['﻿' + righe.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `statistiche-territori-${oggiISO()}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
+
+// ---------------- registro delle uscite: tabella modificabile ----------------
+let regOrd = { k: 'uscita', dir: -1 };
+const nomeTer = id => ter.get(id)?.nome || `(territorio ${id} eliminato)`;
+function righeRegistro() {
+  const q = senzaAccenti($('regQ').value || ''), stato = $('regStato').value;
+  const val = u => regOrd.k === 'territorio' ? nomeTer(u.territorio_id) : regOrd.k === 'giorni' ? giorni(u.uscita, u.rientro) : u[regOrd.k];
+  return uscite.filter(u => (!stato || (stato === 'aperte') === !u.rientro) && (!q || senzaAccenti(`${nomeTer(u.territorio_id)} ${u.persona} ${u.note || ''}`).includes(q)))
+    .sort((a, b) => { const x = val(a), y = val(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? natCmp(x, y) : x - y) * regOrd.dir; });
+}
+function renderRegistro() {
+  const terOrd = [...ter.values()].sort((a, b) => natCmp(a.nome, b.nome));
+  const selTerHtml = sel => terOrd.map(t => `<option value="${t.id}"${t.id === sel ? ' selected' : ''}>${esc(t.nome)}</option>`).join('');
+  if (!$('raTer').options.length || $('raTer').dataset.n != terOrd.length) { $('raTer').innerHTML = '<option value="">Territorio…</option>' + selTerHtml(null); $('raTer').dataset.n = terOrd.length; }
+  if (!$('raUsc').value) $('raUsc').value = oggiISO();
+  $('nomiPersone2').innerHTML = [...new Set(uscite.map(u => u.persona))].sort(natCmp).map(n => `<option value="${esc(n)}">`).join('');
+  const righe = righeRegistro(), col = (k, l, n) => `<th data-rk="${k}"${n ? ' class="n"' : ''}${regOrd.k === k ? ` aria-sort="${regOrd.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}</th>`;
+  $('regInfo').textContent = `${righe.length} di ${uscite.length} uscite · le modifiche si salvano da sole`;
+  $('dashSub').textContent = `${uscite.length} uscite registrate · ${uscite.filter(u => !u.rientro).length} in corso`;
+  $('regTab').innerHTML = `<thead><tr>${col('territorio', 'Territorio')}${col('persona', 'Persona')}${col('uscita', 'Data uscita')}${col('rientro', 'Data rientro')}${col('giorni', 'Giorni', 1)}<th>Note</th><th></th></tr></thead>
+    <tbody>${righe.map(u => `<tr data-id="${u.id}" class="${u.rientro ? '' : 'aperta'}">
+      <td><select data-f="territorio_id" aria-label="Territorio">${ter.has(u.territorio_id) ? '' : `<option value="${u.territorio_id}" selected>${esc(nomeTer(u.territorio_id))}</option>`}${selTerHtml(u.territorio_id)}</select></td>
+      <td><input type="text" data-f="persona" value="${esc(u.persona)}" maxlength="60" aria-label="Persona"></td>
+      <td><input type="date" data-f="uscita" value="${u.uscita}" aria-label="Data uscita"></td>
+      <td><input type="date" data-f="rientro" value="${u.rientro || ''}" min="${u.uscita}" aria-label="Data rientro"></td>
+      <td class="n">${giorni(u.uscita, u.rientro)}${u.rientro ? '' : ' ⏳'}</td>
+      <td><input type="text" data-f="note" value="${esc(u.note || '')}" maxlength="300" placeholder="—" aria-label="Note"></td>
+      <td><button class="icon" data-delreg="${u.id}" title="Elimina" aria-label="Elimina uscita">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="hint">Nessuna uscita.</td></tr>'}</tbody>`;
+}
+$('regQ').addEventListener('input', () => renderRegistro());
+$('regStato').addEventListener('change', () => renderRegistro());
+$('regTab').addEventListener('click', async e => {
+  const th = e.target.closest('th[data-rk]');
+  if (th) { const k = th.dataset.rk; regOrd = { k, dir: regOrd.k === k ? -regOrd.dir : (k === 'territorio' || k === 'persona' ? 1 : -1) }; renderRegistro(); return; }
+  const del = e.target.closest('[data-delreg]'); if (!del || !serveRete()) return;
+  const id = +del.dataset.delreg; if (!confirm('Eliminare questa uscita dal registro?')) return;
+  try { const { error } = await sb.from('assegnazioni').delete().eq('id', id); if (error) throw error; uscite = uscite.filter(u => u.id !== id); renderRegistro(); renderTable(); renderUscite(); salvaCopia(); }
+  catch (x) { fail(x); }
+});
+$('regTab').addEventListener('change', async e => {
+  const el = e.target, f = el.dataset.f, tr = el.closest('tr[data-id]'); if (!f || !tr) return;
+  const u = uscite.find(x => x.id === +tr.dataset.id); if (!u) return;
+  let v = el.value.trim();
+  if (f === 'territorio_id') v = +v; else if (f === 'note' || f === 'rientro') v = v || null;
+  if (f === 'persona' && !v) { el.value = u.persona; return; }
+  if (f === 'uscita' && !v) { el.value = u.uscita; return; }
+  const nuovo = { ...u, [f]: v };
+  if (nuovo.rientro && nuovo.rientro < nuovo.uscita) { msg('La data di rientro non può essere prima dell\'uscita.', true); el.value = u[f] || ''; return; }
+  if (!serveRete()) { el.value = u[f] ?? ''; return; }
+  try {
+    const { error } = await sb.from('assegnazioni').update({ [f]: v }).eq('id', u.id); if (error) throw error;
+    u[f] = v; salvaCopia(); renderTable(); renderUscite();
+    if (f === 'rientro' || f === 'uscita') renderRegistro(); else { el.closest('td').classList.remove('salvato'); void el.offsetWidth; el.closest('td').classList.add('salvato'); }
+  } catch (x) { el.value = u[f] ?? ''; fail(x); }
+});
+$('regAdd').onsubmit = async e => {
+  e.preventDefault(); if (!serveRete()) return;
+  const r = { territorio_id: +$('raTer').value, persona: $('raPers').value.trim(), uscita: $('raUsc').value, rientro: $('raRie').value || null, note: $('raNote').value.trim() || null };
+  if (!r.territorio_id || !r.persona || !r.uscita) return;
+  if (r.rientro && r.rientro < r.uscita) { msg('La data di rientro non può essere prima dell\'uscita.', true); return; }
+  try {
+    const { data, error } = await sb.from('assegnazioni').insert(r).select().single(); if (error) throw error;
+    uscite.unshift(data); $('raPers').value = ''; $('raRie').value = ''; $('raNote').value = '';
+    renderRegistro(); renderTable(); salvaCopia(); msg(`Aggiunta: ${nomeTer(data.territorio_id)} · ${data.persona} ✓`);
+  } catch (x) { fail(x); }
+};
+function esportaRegistro() {
+  const q = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const righe = [['Territorio', 'Persona', 'Data uscita', 'Data rientro', 'Giorni', 'Note']].concat(righeRegistro().map(u => [nomeTer(u.territorio_id), u.persona, dataIt(u.uscita), dataIt(u.rientro), u.rientro ? giorni(u.uscita, u.rientro) : '', u.note || '']));
+  const blob = new Blob(['﻿' + righe.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `registro-uscite-${oggiISO()}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+// import dello storico: date in formato 31/12/2024, 31-12-24, 2024-12-31
+function dataValida(y, mese, g) { // rifiuta date impossibili come il 31/02
+  const d = new Date(Date.UTC(y, mese - 1, g));
+  return d.getUTCFullYear() === y && d.getUTCMonth() === mese - 1 && d.getUTCDate() === g ? d.toISOString().slice(0, 10) : undefined;
+}
+function leggiData(v) {
+  v = String(v || '').trim(); if (!v) return null;
+  let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return dataValida(+m[1], +m[2], +m[3]);
+  m = v.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+  if (m) { let y = +m[3]; if (y < 100) y += y > 70 ? 1900 : 2000; return dataValida(y, +m[2], +m[1]); }
+  return undefined; // non riconosciuta
+}
+function trovaTerritorio(v) {
+  v = String(v || '').trim(); if (!v) return null;
+  const n = senzaAccenti(v), num = v.match(/\d+/)?.[0];
+  return [...ter.values()].find(t => senzaAccenti(t.nome) === n)
+    || (num && /^\D*\d+\D*$/.test(v) ? [...ter.values()].find(t => (t.nome.match(/\d+/g) || []).pop() === String(+num)) : null) || null;
+}
+$('regFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const rows = parseCSV(await file.text()); if (rows.length < 2) { msg('File vuoto.', true); return; }
+  const H = rows[0].map(h => h.trim()), guess = re => H.findIndex(h => re.test(h));
+  const campi = [['ter', 'Territorio (nome o numero)', /territ|^n\.?$|numero|^num/i], ['pers', 'Persona', /persona|nome|assegnat|a chi/i], ['usc', 'Data uscita', /uscit|consegn|dato il|inizio|data.*(usc|ass)/i], ['rie', 'Data rientro', /rientr|restitu|riconsegn|complet|fine/i], ['note', 'Note (facoltative)', /note|osserv/i]];
+  const opts = sel => '<option value="-1">—</option>' + H.map((h, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h)}</option>`).join('');
+  const scelta = await chiediColonne('Colonne del registro', campi.map(([k, l, re]) => `<div class="row"><label for="m_${k}" style="flex:0 0 46%">${l}</label><select id="m_${k}">${opts(guess(re))}</select></div>`).join('') + `<p class="hint">${rows.length - 1} righe. Date accettate: 31/12/2024, 31-12-24, 2024-12-31. Il territorio si riconosce dal nome o dal numero.</p>`);
+  {
+    if (scelta !== 'ok') return;
+    const m = {}; for (const [k] of campi) m[k] = +$('m_' + k).value;
+    if (m.ter < 0 || m.pers < 0 || m.usc < 0) { msg('Servono almeno territorio, persona e data di uscita.', true); return; }
+    const esistenti = new Set(uscite.map(u => `${u.territorio_id}|${senzaAccenti(u.persona)}|${u.uscita}`));
+    const buone = [], scarti = { territorio: 0, data: 0, doppie: 0 }, nonTrovati = new Set();
+    for (const r of rows.slice(1)) {
+      const t = trovaTerritorio(r[m.ter]); if (!t) { scarti.territorio++; if (r[m.ter]) nonTrovati.add(String(r[m.ter]).trim()); continue; }
+      const persona = String(r[m.pers] || '').trim(), usc = leggiData(r[m.usc]), rie = m.rie >= 0 ? leggiData(r[m.rie]) : null;
+      if (!persona || !usc || rie === undefined || (rie && rie < usc)) { scarti.data++; continue; }
+      const k = `${t.id}|${senzaAccenti(persona)}|${usc}`; if (esistenti.has(k)) { scarti.doppie++; continue; } esistenti.add(k);
+      buone.push({ territorio_id: t.id, persona, uscita: usc, rientro: rie, note: m.note >= 0 ? (String(r[m.note] || '').trim() || null) : null });
+    }
+    if (!buone.length) { msg(`Nessuna riga importabile (territori non riconosciuti: ${scarti.territorio}, date non valide: ${scarti.data}, già presenti: ${scarti.doppie}).`, true); return; }
+    if (!confirm(`Importare ${buone.length} uscite?${scarti.territorio ? `\n${scarti.territorio} righe saltate: territorio non riconosciuto (${[...nonTrovati].slice(0, 5).join(', ')}${nonTrovati.size > 5 ? '…' : ''})` : ''}${scarti.data ? `\n${scarti.data} righe saltate: persona o date non valide` : ''}${scarti.doppie ? `\n${scarti.doppie} già presenti` : ''}`)) return;
+    try {
+      for (let i = 0; i < buone.length; i += 500) { const { data, error } = await sb.from('assegnazioni').insert(buone.slice(i, i + 500)).select(); if (error) throw error; uscite.push(...data); }
+      uscite.sort((a, b) => b.uscita.localeCompare(a.uscita));
+      renderRegistro(); renderTable(); salvaCopia(); msg(`Importate ${buone.length} uscite ✓`);
+    } catch (x) { fail(x); }
+  }
 };
 
 // ---------------- descrizione leggibile del territorio: vie e numeri ----------------
@@ -1244,6 +1375,17 @@ $('bOsm').onclick = async () => {
   } catch (x) { fail(x); } finally { $('bOsm').disabled = false; }
 };
 
+// finestra di scelta delle colonne: si chiude con Importa / Annulla / Esc
+function chiediColonne(titolo, html) {
+  return new Promise(res => {
+    const dlg = $('dlg'), f = dlg.querySelector('form');
+    dlg.querySelector('h3').textContent = titolo; $('dlgBody').innerHTML = html;
+    const fine = v => { f.onsubmit = null; dlg.oncancel = null; if (dlg.open) dlg.close(); res(v); };
+    f.onsubmit = e => { e.preventDefault(); fine(e.submitter?.value || 'ok'); };
+    dlg.oncancel = e => { e.preventDefault(); fine('cancel'); };
+    dlg.showModal();
+  });
+}
 function parseCSV(txt) {
   const first = txt.split(/\r?\n/)[0]; const d = [';', ',', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
   const rows = []; let row = [], f = '', q = false;
@@ -1262,10 +1404,9 @@ $('fCsv').onchange = async e => {
   const H = rows[0].map(h => h.trim()), guess = re => H.findIndex(h => re.test(h));
   const fields = [['via', 'Via / odonimo', /odonimo|denominaz|^via$|strada|street/i], ['num', 'Numero civico', /civico|numero|^num|housenumber/i], ['esp', 'Esponente (bis, A…)', /esponente|barrato|suffix/i], ['lat', 'Latitudine', /lat|coord_?y|^y$/i], ['lon', 'Longitudine', /lon|lng|coord_?x|^x$/i], ['camp', 'Campanelli (facoltativo)', /campanel|interni|flats|unita/i]];
   const opts = sel => '<option value="-1">—</option>' + H.map((h, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h)}</option>`).join('');
-  $('dlgBody').innerHTML = fields.map(([k, l, re]) => `<div class="row"><label for="m_${k}" style="flex:0 0 46%">${l}</label><select id="m_${k}">${opts(guess(re))}</select></div>`).join('') + `<p class="hint">${rows.length - 1} righe. Coordinate in gradi decimali (WGS84).</p>`;
-  $('dlg').showModal();
-  $('dlg').onclose = async () => {
-    if ($('dlg').returnValue !== 'ok') return;
+  const scelta = await chiediColonne('Colonne del CSV', fields.map(([k, l, re]) => `<div class="row"><label for="m_${k}" style="flex:0 0 46%">${l}</label><select id="m_${k}">${opts(guess(re))}</select></div>`).join('') + `<p class="hint">${rows.length - 1} righe. Coordinate in gradi decimali (WGS84).</p>`);
+  {
+    if (scelta !== 'ok') return;
     const m = {}; for (const [k] of fields) m[k] = +$('m_' + k).value;
     if (m.lat < 0 || m.lon < 0 || m.num < 0) { msg('Servono almeno numero civico, latitudine e longitudine.', true); return; }
     const fnum = v => parseFloat(String(v).replace(',', '.'));
@@ -1280,7 +1421,7 @@ $('fCsv').onchange = async e => {
     }
     if (!righe.length) { msg('Nessuna riga valida: controlla le colonne delle coordinate.', true); return; }
     try { await importa(righe, 'CSV'); inquadra(L.latLngBounds(righe.map(r => [r.lat, r.lon]))); } catch (x) { fail(x); }
-  };
+  }
 };
 
 // ---------------- stampa ed esportazione del territorio selezionato ----------------
