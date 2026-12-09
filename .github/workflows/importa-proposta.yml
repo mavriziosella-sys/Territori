@@ -15,6 +15,13 @@ on:
           - elimina_vuoti
           - tieni
           - elimina_tutti
+      fuori:
+        description: 'Civici fuori dal confine della congregazione'
+        type: choice
+        default: libera
+        options:
+          - libera
+          - tieni
 
 jobs:
   importa:
@@ -31,4 +38,5 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           ESEGUI: ${{ inputs.esegui }}
           VECCHI: ${{ inputs.vecchi }}
+          FUORI: ${{ inputs.fuori }}
         run: python scripts/importa_proposta.py

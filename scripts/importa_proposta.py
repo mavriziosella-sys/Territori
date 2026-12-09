@@ -3,6 +3,8 @@
 Variabili d'ambiente:
   SUPABASE_URL, SUPABASE_SERVICE_KEY   come per aggiorna_civici.py
   ESEGUI      "true" per scrivere davvero; altrimenti è una prova che stampa solo cosa farebbe
+  FUORI      "libera" (predefinito): i civici fuori da dati/confine_congregazione.json escono dai territori
+             "tieni": restano dove sono
   VECCHI      cosa fare dei territori attuali che restano senza civici:
               "tieni"            li lascia (vuoti) con il loro storico
               "elimina_vuoti"    li elimina, tranne quelli che hanno uscite nel registro
@@ -13,17 +15,28 @@ sys.path.insert(0, os.path.dirname(__file__))
 from aggiorna_civici import Supabase
 
 FILE = os.path.join(os.path.dirname(__file__), "..", "dati", "proposta_territori.json")
+CONFINE = os.path.join(os.path.dirname(__file__), "..", "dati", "confine_congregazione.json")
+
+
+def dentro(lat, lon, anello):
+    ins = False
+    for i in range(len(anello)):
+        (a1, o1), (a2, o2) = anello[i], anello[i - 1]
+        if (a1 > lat) != (a2 > lat) and lon < (o2 - o1) * (lat - a1) / (a2 - a1) + o1:
+            ins = not ins
+    return ins
 
 
 def main():
     sb = Supabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
     esegui = os.environ.get("ESEGUI", "false").lower() == "true"
     vecchi_modo = os.environ.get("VECCHI", "tieni")
+    fuori_modo = os.environ.get("FUORI", "libera")
     proposta = json.load(open(FILE, encoding="utf-8"))["territori"]
     print(f"{'ESECUZIONE' if esegui else 'PROVA (non scrive niente)'} · territori attuali senza civici: {vecchi_modo}")
     print(f"Proposta: {len(proposta)} territori, {sum(len(t['civici']) for t in proposta)} civici")
 
-    civici = sb.tutti("/rest/v1/civici?select=id,chiave,territorio_id&order=id")
+    civici = sb.tutti("/rest/v1/civici?select=id,chiave,territorio_id,lat,lon&order=id")
     per_chiave = {c["chiave"]: c for c in civici}
     territori = {t["id"]: t for t in sb.tutti("/rest/v1/territori?select=id,nome&order=id")}
     try:
@@ -35,11 +48,20 @@ def main():
     mancanti = [k for t in proposta for k in t["civici"] if k not in per_chiave]
     if mancanti:
         print(f"Attenzione: {len(mancanti)} civici della proposta non sono nel database (saltati), es. {mancanti[:5]}")
-    coinvolti = {per_chiave[k]["territorio_id"] for t in proposta for k in t["civici"] if k in per_chiave} - {None}
     ids_proposta = {per_chiave[k]["id"] for t in proposta for k in t["civici"] if k in per_chiave}
+    da_liberare = []
+    if fuori_modo == "libera" and os.path.exists(CONFINE):
+        anello = json.load(open(CONFINE, encoding="utf-8"))["poligono"]
+        da_liberare = [c for c in civici if c["territorio_id"] is not None and c["id"] not in ids_proposta
+                       and not dentro(c["lat"], c["lon"], anello)]
+        print(f"Civici fuori dal confine della congregazione che escono dai territori: {len(da_liberare)}"
+              + (" (da " + ", ".join(sorted({territori.get(c['territorio_id'], {}).get('nome', str(c['territorio_id'])) for c in da_liberare})[:20]) + ")" if da_liberare else ""))
+    liberati = {c["id"] for c in da_liberare}
+    coinvolti = ({per_chiave[k]["territorio_id"] for t in proposta for k in t["civici"] if k in per_chiave}
+                 | {c["territorio_id"] for c in da_liberare}) - {None}
     restano = {}
     for c in civici:
-        if c["territorio_id"] in coinvolti and c["id"] not in ids_proposta:
+        if c["territorio_id"] in coinvolti and c["id"] not in ids_proposta and c["id"] not in liberati:
             restano[c["territorio_id"]] = restano.get(c["territorio_id"], 0) + 1
     vuoti = sorted(coinvolti - set(restano))
     print(f"Territori attuali toccati: {len(coinvolti)}; resterebbero senza civici: {len(vuoti)}; "
@@ -68,6 +90,12 @@ def main():
         if creati % 25 == 0:
             print(f"  {creati}/{len(proposta)} territori creati")
     print(f"Creati {creati} territori")
+    ids = [c["id"] for c in da_liberare]
+    for i in range(0, len(ids), 200):
+        blocco = ",".join(str(x) for x in ids[i:i + 200])
+        sb._req("PATCH", f"/rest/v1/civici?id=in.({blocco})", {"territorio_id": None}, headers={"Prefer": "return=minimal"})
+    if ids:
+        print(f"Tolti dai territori {len(ids)} civici fuori dal confine")
 
     if vecchi_modo in ("elimina_vuoti", "elimina_tutti"):
         da_eliminare = [i for i in vuoti if vecchi_modo == "elimina_tutti" or i not in con_storico]

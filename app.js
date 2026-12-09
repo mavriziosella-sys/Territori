@@ -192,6 +192,7 @@ function initMap() {
   map.on('locationfound', e => { if (meMarker) map.removeLayer(meMarker); meMarker = L.circleMarker(e.latlng, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map); });
   map.on('locationerror', () => msg('Posizione non disponibile.', true));
 }
+let CONFINE = null; // [[lat,lon]] del confine della congregazione, se presente
 // confine della congregazione e retino sulle zone senza abitazioni (file in dati/, facoltativi)
 async function caricaSfondo() {
   const leggi = async f => { try { const r = await fetch(f); return r.ok ? await r.json() : null; } catch (e) { return null; } };
@@ -201,6 +202,7 @@ async function caricaSfondo() {
   const svg = L.svg({ pane: 'sfondo', padding: .5 });
   if (vuote) for (const p of vuote.poligoni)
     L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map);
+  if (confine) CONFINE = confine.poligono;
   if (confine) L.polygon(confine.poligono, { renderer: svg, interactive: false, fill: false, color: '#13242e', weight: 2.5, opacity: .7, dashArray: '10 6' }).addTo(map);
   const c = svg._container;
   if (c && !c.querySelector('#retino-pat')) {
@@ -653,7 +655,7 @@ async function calcolaScoperti() {
   if (!admin || !navigator.onLine) return;
   const pts = [...ter.values()].flatMap(t => t.poligono);
   if (pts.length < 3) { scoperti = []; renderAlert(); return; }
-  const zona = hull(pts);
+  const zona = CONFINE || hull(pts); // con il confine della congregazione si controlla solo dentro
   const la = zona.map(p => p[0]), lo = zona.map(p => p[1]);
   const cs = await fetchAll(() => sb.from('civici').select('*').is('territorio_id', null)
     .gte('lat', Math.min(...la)).lte('lat', Math.max(...la)).gte('lon', Math.min(...lo)).lte('lon', Math.max(...lo)).order('id'));
@@ -664,7 +666,7 @@ async function calcolaScoperti() {
 function renderAlert() {
   const n = scoperti.length;
   $('alertBox').classList.toggle('hidden', !n);
-  if (n) $('alertTxt').innerHTML = `<b>${n} civic${n === 1 ? 'o' : 'i'} senza territorio</b> nella zona dei territori`;
+  if (n) $('alertTxt').innerHTML = `<b>${n} civic${n === 1 ? 'o' : 'i'} senza territorio</b> ${CONFINE ? 'dentro il confine' : 'nella zona dei territori'}`;
   if (gAlert) { map.removeLayer(gAlert); gAlert = null; }
 }
 $('bAlertShow').onclick = () => {
