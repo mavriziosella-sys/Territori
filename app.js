@@ -1237,8 +1237,8 @@ function renderUscite() {
   const st = statoTerritorio(t.id), nomi = [...new Set(uscite.map(u => u.persona))].sort(natCmp);
   const stato = st.aperta
     ? `<div class="stato fuori">In uscita a <b>${esc(st.aperta.persona)}</b> dal ${dataIt(st.aperta.uscita)} · ${durataTxt(giorni(st.aperta.uscita))}${st.aperta.note ? `<br>📝 ${esc(st.aperta.note)}` : ''}</div>
-       ${st.aperta.codice ? `<div class="row"><button class="btn pri" type="button" data-invia="${st.aperta.id}">📤 Invia il link a ${esc(st.aperta.persona)}</button><button class="btn" type="button" data-copia="${st.aperta.id}">Copia link</button></div><p class="hint">Con il link vede solo questo territorio, segna i campanelli e lo riconsegna da solo.</p>` : '<p class="hint">Per mandare il link personale esegui una volta <code>supabase/aggiornamento_5.sql</code> in Supabase.</p>'}
-       <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><button class="btn" type="submit">Segna rientro</button></form>`
+       ${st.aperta.codice ? `<div class="row"><button class="btn pri" type="button" data-invia="${st.aperta.id}">📤 Invia il link a ${esc(st.aperta.persona)}</button><button class="btn" type="button" data-copia="${st.aperta.id}">Copia link</button></div><p class="hint">Con il link vede solo questo territorio, segna i campanelli e lo riconsegna da solo.</p>` : ''}
+       <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><input type="text" id="dNoteR" placeholder="Note al rientro (facoltative)" maxlength="300" aria-label="Note al rientro"><button class="btn pri" type="submit">Segna rientro</button></form>`
     : `<div class="stato">Disponibile${st.ultimoRientro ? ` · rientrato il ${dataIt(st.ultimoRientro)} (${durataTxt(st.fermo)} fa)` : ' · mai lavorato'}</div>
        <form id="fUscita"><input type="text" id="dPersona" list="nomiPersone" placeholder="Assegna a… (nome)" required maxlength="60" aria-label="Persona"><datalist id="nomiPersone">${nomi.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
        <input type="date" id="dUscita" value="${oggiISO()}" max="${oggiISO()}" aria-label="Data di uscita"><input type="text" id="dNote" placeholder="Note (facoltative)" maxlength="300" aria-label="Note"><button class="btn pri" type="submit">Assegna</button></form>`;
@@ -1252,8 +1252,9 @@ function renderUscite() {
   };
   if ($('fRientro')) $('fRientro').onsubmit = async e => {
     e.preventDefault(); if (!serveRete()) return;
-    const data = $('dRientro').value || oggiISO();
-    try { const { error } = await sb.from('assegnazioni').update({ rientro: data }).eq('id', st.aperta.id); if (error) throw error; st.aperta.rientro = data; renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} rientrato · ${durataTxt(giorni(st.aperta.uscita, data))} ✓`); }
+    const data = $('dRientro').value || oggiISO(), nr = $('dNoteR').value.trim();
+    const note = nr ? [st.aperta.note, nr].filter(Boolean).join(' · ') : st.aperta.note;
+    try { const { error } = await sb.from('assegnazioni').update({ rientro: data, note }).eq('id', st.aperta.id); if (error) throw error; st.aperta.rientro = data; st.aperta.note = note; renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} rientrato · ${durataTxt(giorni(st.aperta.uscita, data))} ✓`); }
     catch (x) { fail(x); }
   };
 }
