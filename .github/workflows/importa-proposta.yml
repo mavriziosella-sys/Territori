@@ -1,0 +1,34 @@
+name: Importa proposta territori
+
+on:
+  workflow_dispatch:
+    inputs:
+      esegui:
+        description: 'Scrivi davvero nel database (se non spuntato è solo una prova)'
+        type: boolean
+        default: false
+      vecchi:
+        description: 'Territori attuali che restano senza civici'
+        type: choice
+        default: elimina_vuoti
+        options:
+          - elimina_vuoti
+          - tieni
+          - elimina_tutti
+
+jobs:
+  importa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Carica i territori di dati/proposta_territori.json
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ESEGUI: ${{ inputs.esegui }}
+          VECCHI: ${{ inputs.vecchi }}
+        run: python scripts/importa_proposta.py
