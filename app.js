@@ -1666,6 +1666,29 @@ $('bCsv').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeFile(t.nome) + '.csv';
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
+// esporta tutti i territori in KML (Google My Maps / Google Earth: Importa)
+$('bKml').onclick = () => {
+  if (!ter.size) { msg('Non ci sono territori da esportare.', true); return; }
+  const x = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const kcol = (hex, a) => { const h = (hex || '#d6127e').replace('#', ''); return a + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2); };
+  const anello = p => { const r = p.map(([la, lo]) => `${(+lo).toFixed(6)},${(+la).toFixed(6)},0`); if (r[0] !== r[r.length - 1]) r.push(r[0]); return r.join(' '); };
+  const colori = [...new Set([...ter.values()].map(t => t.colore || '#d6127e'))];
+  const stili = colori.map((c, i) => `<Style id="c${i}"><LineStyle><color>${kcol(c, 'ff')}</color><width>2.5</width></LineStyle><PolyStyle><color>${kcol(c, '55')}</color></PolyStyle></Style>`).join('');
+  const terr = [...ter.values()].sort((a, b) => natCmp(a.nome, b.nome)).map(t => {
+    const r = riep.get(t.id) || { n: 0, c: 0 }, st = statoTerritorio(t.id);
+    const desc = [`Civici: ${r.n}`, `Campanelli: ${r.c}`, r.v != null && r.n ? `Verificati: ${Math.round(r.v / r.n * 100)}%` : '',
+      st.aperta ? `In uscita a ${st.aperta.persona} dal ${dataIt(st.aperta.uscita)}` : st.ultimoRientro ? `Ultimo rientro: ${dataIt(st.ultimoRientro)}` : ''].filter(Boolean).join('\n');
+    return `<Placemark><name>${x(t.nome)}</name><description>${x(desc)}</description><styleUrl>#c${colori.indexOf(t.colore || '#d6127e')}</styleUrl>`
+      + `<ExtendedData><Data name="civici"><value>${r.n}</value></Data><Data name="campanelli"><value>${r.c}</value></Data></ExtendedData>`
+      + `<Polygon><outerBoundaryIs><LinearRing><coordinates>${anello(t.poligono)}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`;
+  }).join('\n');
+  const confine = CONFINE ? `<Folder><name>Confine</name><Placemark><name>Confine della congregazione</name><Style><LineStyle><color>ff2e2413</color><width>3</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style><Polygon><outerBoundaryIs><LinearRing><coordinates>${anello(CONFINE)}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Folder>` : '';
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Territori ${dataIt(oggiISO())}</name>${stili}\n<Folder><name>Territori</name>\n${terr}\n</Folder>${confine}</Document></kml>`;
+  const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `territori-${oggiISO()}.kml`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  msg(`Esportati ${ter.size} territori in KML ✓`);
+};
 let pMap = null, pLayer = null, pTiles = null;
 $('bPrint').onclick = () => {
   const t = ter.get(selTer); if (!t) return;

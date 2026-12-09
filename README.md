@@ -112,6 +112,8 @@ Per un altro comune: **Settings → Secrets and variables → Actions → Variab
 
 **Navigatore**: ogni territorio ha l'icona 🧭 e, nel dettaglio, il pulsante *Google Maps* (su iPhone anche *Mappe di Apple*) che apre il navigatore verso il civico più centrale del territorio. Toccando un civico sulla mappa, *Portami qui* porta a quel civico.
 
+**Esporta KML**: scheda *Dati* → *Esporta KML* scarica tutti i territori (confini, nomi, colori; civici, campanelli e stato dell'uscita nella descrizione) più il confine della congregazione. In Google My Maps: *Aggiungi livello → Importa*; si apre anche con Google Earth.
+
 **Altre fonti di civici**: *Importa civici → CSV* accetta l'estratto ANNCSU o qualsiasi CSV con via, numero, latitudine e longitudine in gradi decimali.
 
 ---
