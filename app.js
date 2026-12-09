@@ -92,6 +92,7 @@ const applicaCoda = c => { if (coda[c.id] != null) { c.campanelli = coda[c.id]; 
 let me = null, admin = false, map = null, rend, gTer, gCiv, meMarker;
 const ter = new Map(), civ = new Map(), riep = new Map();
 let persone = [], selTer = null;
+let rendSfondo = null, retini = [], mascheraTer = [];
 let CONFINE = null; // [[lat,lon]] del confine della congregazione, se presente
 let fondo = null, fondoAttivo = null, maschera = null;
 // mappa stradale o satellite (Esri World Imagery con i nomi delle strade); la scelta resta sul dispositivo
@@ -257,9 +258,9 @@ async function caricaSfondo() {
   const [confine, vuote] = await Promise.all([leggi('dati/confine_congregazione.json'), leggi('dati/zone_disabitate.json')]);
   if (!confine && !vuote) return;
   map.createPane('sfondo'); map.getPane('sfondo').style.zIndex = 350; map.getPane('sfondo').style.pointerEvents = 'none';
-  const svg = L.svg({ pane: 'sfondo', padding: .5 });
+  const svg = rendSfondo = L.svg({ pane: 'sfondo', padding: .5 });
   if (vuote) for (const p of vuote.poligoni)
-    L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map);
+    retini.push(L.polygon(p, { renderer: svg, interactive: false, stroke: true, color: '#7a8a90', weight: .8, opacity: .5, fillOpacity: 1, className: 'retino' }).addTo(map));
   if (confine) {
     CONFINE = confine.poligono;
     // fuori dal confine la mappa si sbiadisce; non si va oltre la zona
@@ -278,6 +279,24 @@ async function caricaSfondo() {
     ln.setAttribute('x1', '0'); ln.setAttribute('y1', '0'); ln.setAttribute('x2', '0'); ln.setAttribute('y2', '9'); ln.setAttribute('stroke', '#6b7a80'); ln.setAttribute('stroke-width', '1.6'); ln.setAttribute('stroke-opacity', '.45');
     pat.appendChild(ln); defs.appendChild(pat); c.insertBefore(defs, c.firstChild);
   }
+  // il retino non si disegna dentro i territori: una maschera SVG con le loro forme lo ritaglia
+  if (c && !c.querySelector('#senza-ter')) {
+    const ns = 'http://www.w3.org/2000/svg', m = document.createElementNS(ns, 'mask'), r = document.createElementNS(ns, 'rect');
+    m.setAttribute('id', 'senza-ter'); m.setAttribute('maskUnits', 'userSpaceOnUse');
+    for (const [k, v] of [['x', -1e7], ['y', -1e7], ['width', 2e7], ['height', 2e7]]) { m.setAttribute(k, v); r.setAttribute(k, v); }
+    r.setAttribute('fill', '#fff'); m.appendChild(r); c.querySelector('defs').appendChild(m);
+  }
+  for (const l of retini) if (l._path) l._path.setAttribute('mask', 'url(#senza-ter)');
+  aggiornaMascheraTer();
+}
+function aggiornaMascheraTer() {
+  const m = rendSfondo && rendSfondo._container && rendSfondo._container.querySelector('#senza-ter'); if (!m) return;
+  for (const l of mascheraTer) map.removeLayer(l);
+  mascheraTer = [...ter.values()].map(t => {
+    const l = L.polygon(t.poligono, { renderer: rendSfondo, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(map);
+    if (l._path) m.appendChild(l._path); // Leaflet continua ad aggiornare la forma anche dentro la maschera
+    return l;
+  });
 }
 $('bLoc').onclick = () => map.locate({ setView: true, maxZoom: 17 });
 $('bSat').onclick = () => impostaFondo(fondoAttivo === 'sat' ? 'mappa' : 'sat');
@@ -343,6 +362,7 @@ function renderTer() {
       .bindTooltip(`${esc(t.nome)} · ${r.c}`, { permanent: true, direction: 'center', className: 'lbl' })
       .on('click', () => { if (!drawMode && !edit && !iso) apriTerritorio(t.id).catch(fail); });
   }
+  aggiornaMascheraTer();
 }
 function renderCiv() {
   gCiv.clearLayers();
