@@ -2,7 +2,7 @@
 // - App (pagina, script, librerie): prima la rete, se manca usa la copia salvata.
 // - Mappa: conserva le zone già viste (OpenStreetMap vieta di scaricarle in blocco).
 // - Dati Supabase: mai in cache qui; li gestisce l'app (copia locale + coda modifiche).
-const VERSIONE = 'territori-v4';
+const VERSIONE = 'territori-v5';
 const APP = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/supabase.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -22,7 +22,8 @@ self.addEventListener('activate', e => {
 async function primaRete(req) {
   const cache = await caches.open(VERSIONE);
   try {
-    const res = await fetch(req);
+    // no-cache: chiede sempre al server se il file è cambiato (GitHub Pages altrimenti lo tiene 10 minuti)
+    const res = await fetch(req, { cache: 'no-cache' });
     if (res.ok) cache.put(req, res.clone());
     return res;
   } catch (e) {
