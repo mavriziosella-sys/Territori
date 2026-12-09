@@ -21,3 +21,9 @@ grant execute on function public.assegna_civici(bigint, bigint[]) to anon;
 grant execute on function public.importa_civici(jsonb) to anon;
 grant execute on function public.riepilogo_territori() to anon;
 grant execute on function public.imposta_non_visitare(bigint, boolean) to anon;
+do $$ begin -- registro uscite (solo se l'aggiornamento 4 è già stato eseguito)
+  if to_regclass('public.assegnazioni') is not null then
+    grant select, insert, update, delete on public.assegnazioni to anon;
+    grant usage, select on sequence public.assegnazioni_id_seq to anon;
+  end if;
+end $$;

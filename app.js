@@ -47,14 +47,14 @@ function scriviCopia() {
   if (!ter.size && !civ.size) return;
   const tutti = [...civ.values()];
   const scelti = tutti.filter(c => c.territorio_id).concat(tutti.filter(c => !c.territorio_id).slice(0, 8000));
-  scrivi(K_COPIA, { quando: Date.now(), ter: [...ter.values()], riep: [...riep], persone, civ: scelti.slice(0, 25000) });
+  scrivi(K_COPIA, { quando: Date.now(), ter: [...ter.values()], riep: [...riep], persone, uscite, civ: scelti.slice(0, 25000) });
 }
 function salvaCopia() { clearTimeout(tCopia); tCopia = setTimeout(scriviCopia, 800); }
 function caricaCopia() {
   const k = leggi(K_COPIA); if (!k) return false;
   ter.clear(); for (const t of k.ter) ter.set(t.id, t);
   riep.clear(); for (const [id, r] of k.riep) riep.set(id, r);
-  persone = k.persone || [];
+  persone = k.persone || []; uscite = k.uscite || [];
   civ.clear(); for (const c of k.civ) civ.set(c.id, c);
   for (const [id, n] of Object.entries(coda)) { const c = civ.get(+id); if (c) { c.campanelli = n; c.campanelli_manuale = true; } }
   for (const [id, v] of Object.entries(codaNv)) { const c = civ.get(+id); if (c) c.non_visitare = v; }
@@ -212,6 +212,7 @@ async function loadAllRete() {
   await loadRiepilogo();
   if (admin) {
     persone = CFG.senzaLogin ? [] : await fetchAll(() => sb.from('profili').select('*').order('nome'));
+    await caricaUscite();
     await loadView();
   } else {
     const cs = await fetchAll(() => sb.from('civici').select('*').order('id'));
@@ -281,7 +282,7 @@ function renderTable() {
     return `<div class="tcard" data-id="${t.id}" tabindex="0" role="button" aria-label="Apri ${esc(t.nome)}">
       <span class="stripe" style="background:${esc(t.colore)}"></span>
       <div class="tmain"><div class="tname">${esc(t.nome)}</div>
-        <div class="tmeta">${r.n} civici · <b>${r.c}</b> campanelli${r.nv ? ` · <span style="color:var(--bad)">🚫 ${r.nv}</span>` : ''}${chi ? ' · ' + esc(chi.nome || chi.email) : ''}</div>
+        <div class="tmeta">${badgeTerritorio(t.id)} ${r.n} civici · <b>${r.c}</b> campanelli${r.nv ? ` · <span style="color:var(--bad)">🚫 ${r.nv}</span>` : ''}${chi ? ' · ' + esc(chi.nome || chi.email) : ''}</div>
         ${perc != null ? `<div class="bar"><i style="width:${perc}%"></i></div><div class="tmeta">${perc}% verificato</div>` : ''}</div>
       <div class="tside">${admin && list.length > 1 ? `<span class="pill ${cl}" title="Scarto dalla media">${Math.round(d) > 0 ? '+' : ''}${Math.round(d) || 0}%</span>` : '<span></span>'}
         ${`<span><a class="icon" href="${(() => { const p = partenza(t); return urlGoogle(p.lat, p.lon); })()}" target="_blank" rel="noopener" title="Apri in Google Maps" aria-label="Apri ${esc(t.nome)} in Google Maps">🧭</a>${admin ? `<button class="icon" data-ren="${t.id}" title="Rinomina" aria-label="Rinomina">✎</button><button class="icon" data-del="${t.id}" title="Elimina" aria-label="Elimina">✕</button>` : ''}</span>`}</div>
@@ -412,6 +413,7 @@ function renderCivList() {
   if (!t) return;
   const list = [...civ.values()].filter(c => c.territorio_id === t.id).sort((a, b) => natCmp(a.via, b.via) || natCmp(a.numero, b.numero));
   $('hCiv').textContent = t.nome; $('dDot').style.background = t.colore;
+  renderUscite();
   const dv = descrizioneVie(list);
   $('dDesc').innerHTML = dv.length ? dv.map(x => `<b>${esc(x.via)}</b> ${esc(x.txt)}`).join('<br>') : '';
   const pz = partenza(t);
@@ -1018,6 +1020,174 @@ async function salvaIso() {
 $('bIso').onclick = () => avviaIso(null).catch(fail);
 $('bIsoEdit').onclick = () => { if (selTer) avviaIso(selTer).catch(fail); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && iso) fineIso(); });
+
+
+// ---------------- registro delle uscite ----------------
+let uscite = [], usciteOk = true; // usciteOk=false: manca la tabella (aggiornamento 4 non eseguito)
+async function caricaUscite() {
+  try { uscite = await fetchAll(() => sb.from('assegnazioni').select('*').order('uscita', { ascending: false })); usciteOk = true; }
+  catch (e) { if (erroreRete(e)) throw e; uscite = []; usciteOk = false; }
+}
+const oggiISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const giorni = (a, b) => Math.round((Date.parse(b || oggiISO()) - Date.parse(a)) / 864e5);
+const dataIt = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('it', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const durataTxt = g => g < 1 ? 'meno di un giorno' : g < 60 ? `${g} giorni` : `${Math.round(g / 30.4)} mesi`;
+const usciteDi = id => uscite.filter(u => u.territorio_id === id).sort((a, b) => b.uscita.localeCompare(a.uscita));
+function statoTerritorio(id) {
+  const us = usciteDi(id), aperta = us.find(u => !u.rientro);
+  const ultimoRientro = us.filter(u => u.rientro).map(u => u.rientro).sort().pop() || null;
+  return { us, aperta, ultimoRientro, fermo: aperta ? 0 : ultimoRientro ? giorni(ultimoRientro) : null };
+}
+function badgeTerritorio(id) {
+  if (!admin || !usciteOk) return '';
+  const st = statoTerritorio(id);
+  if (st.aperta) return `<span class="badge out" title="In uscita">↗ ${esc(st.aperta.persona)} · ${durataTxt(giorni(st.aperta.uscita))}</span>`;
+  if (st.fermo == null) return '<span class="badge mai">mai lavorato</span>';
+  return st.fermo > 365 ? `<span class="badge old">fermo da ${durataTxt(st.fermo)}</span>` : `<span class="badge mai">rientrato ${durataTxt(st.fermo)} fa</span>`;
+}
+function renderUscite() {
+  const box = $('dUscite'); if (!box) return;
+  const t = ter.get(selTer); if (!t || !admin) { box.innerHTML = ''; return; }
+  if (!usciteOk) { box.innerHTML = '<div class="usc"><h4>Uscite</h4><p class="hint">Per il registro delle uscite esegui una volta <code>supabase/aggiornamento_4.sql</code> in Supabase.</p></div>'; return; }
+  const st = statoTerritorio(t.id), nomi = [...new Set(uscite.map(u => u.persona))].sort(natCmp);
+  const stato = st.aperta
+    ? `<div class="stato fuori">In uscita a <b>${esc(st.aperta.persona)}</b> dal ${dataIt(st.aperta.uscita)} · ${durataTxt(giorni(st.aperta.uscita))}</div>
+       <form id="fRientro"><input type="date" id="dRientro" value="${oggiISO()}" min="${st.aperta.uscita}" max="${oggiISO()}" aria-label="Data di rientro"><button class="btn pri" type="submit">Segna rientro</button></form>`
+    : `<div class="stato">Disponibile${st.ultimoRientro ? ` · rientrato il ${dataIt(st.ultimoRientro)} (${durataTxt(st.fermo)} fa)` : ' · mai lavorato'}</div>
+       <form id="fUscita"><input type="text" id="dPersona" list="nomiPersone" placeholder="Assegna a… (nome)" required maxlength="60" aria-label="Persona"><datalist id="nomiPersone">${nomi.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+       <input type="date" id="dUscita" value="${oggiISO()}" max="${oggiISO()}" aria-label="Data di uscita"><button class="btn pri" type="submit">Assegna</button></form>`;
+  const storico = st.us.filter(u => u !== st.aperta).slice(0, 12);
+  box.innerHTML = `<div class="usc"><h4>Uscite (${st.us.length})</h4>${stato}${storico.length ? `<ol>${storico.map(u => `<li><div><b>${esc(u.persona)}</b> <span>${dataIt(u.uscita)} → ${dataIt(u.rientro)} · ${durataTxt(giorni(u.uscita, u.rientro))}</span></div><button class="icon" data-delusc="${u.id}" title="Elimina dal registro" aria-label="Elimina uscita">✕</button></li>`).join('')}</ol>` : ''}</div>`;
+  if ($('fUscita')) $('fUscita').onsubmit = async e => {
+    e.preventDefault(); if (!serveRete()) return;
+    const persona = $('dPersona').value.trim(), data = $('dUscita').value || oggiISO(); if (!persona) return;
+    try { const { data: r, error } = await sb.from('assegnazioni').insert({ territorio_id: t.id, persona, uscita: data }).select().single(); if (error) throw error; uscite.unshift(r); renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} assegnato a ${persona} ✓`); }
+    catch (x) { fail(x); }
+  };
+  if ($('fRientro')) $('fRientro').onsubmit = async e => {
+    e.preventDefault(); if (!serveRete()) return;
+    const data = $('dRientro').value || oggiISO();
+    try { const { error } = await sb.from('assegnazioni').update({ rientro: data }).eq('id', st.aperta.id); if (error) throw error; st.aperta.rientro = data; renderUscite(); renderTable(); salvaCopia(); msg(`${t.nome} rientrato · ${durataTxt(giorni(st.aperta.uscita, data))} ✓`); }
+    catch (x) { fail(x); }
+  };
+}
+$('dUscite').addEventListener('click', async e => {
+  const id = +e.target.closest('[data-delusc]')?.dataset.delusc; if (!id || !serveRete()) return;
+  if (!confirm('Eliminare questa uscita dal registro?')) return;
+  try { const { error } = await sb.from('assegnazioni').delete().eq('id', id); if (error) throw error; uscite = uscite.filter(u => u.id !== id); renderUscite(); renderTable(); salvaCopia(); }
+  catch (x) { fail(x); }
+});
+
+// ---------------- dashboard statistiche ----------------
+let dashOrd = { k: 'n', dir: -1 }, dashRighe = [];
+function calcolaStatistiche() {
+  const oggi = oggiISO(), annoFa = new Date(Date.parse(oggi) - 365 * 864e5).toISOString().slice(0, 10);
+  const righe = [...ter.values()].map(t => {
+    const st = statoTerritorio(t.id), r = riep.get(t.id) || { n: 0, c: 0, v: null };
+    const chiuse = st.us.filter(u => u.rientro), durate = chiuse.map(u => giorni(u.uscita, u.rientro));
+    return {
+      id: t.id, nome: t.nome, colore: t.colore, n: st.us.length, n12: st.us.filter(u => u.uscita >= annoFa).length,
+      durata: durate.length ? Math.round(durate.reduce((a, b) => a + b, 0) / durate.length) : null,
+      ultima: st.us[0]?.uscita || null, rientro: st.ultimoRientro, fermo: st.fermo, aperta: st.aperta,
+      camp: r.c, civici: r.n, ver: r.v != null && r.n ? Math.round(r.v / r.n * 100) : null
+    };
+  });
+  const chiuse = uscite.filter(u => u.rientro), durate = chiuse.map(u => giorni(u.uscita, u.rientro)).sort((a, b) => a - b);
+  const mesi = []; for (let i = 11; i >= 0; i--) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); mesi.push(d.toISOString().slice(0, 7)); }
+  const perMese = mesi.map(m => ({ m, usc: uscite.filter(u => u.uscita.startsWith(m)).length, rie: uscite.filter(u => u.rientro && u.rientro.startsWith(m)).length }));
+  const fasce = [['< 1 mese', 0, 30], ['1–2 mesi', 31, 61], ['2–3 mesi', 62, 92], ['3–4 mesi', 93, 122], ['4–6 mesi', 123, 183], ['oltre 6 mesi', 184, 1e9]]
+    .map(([l, a, b]) => ({ l, n: durate.filter(g => g >= a && g <= b).length }));
+  const perPersona = new Map();
+  for (const u of uscite) {
+    if (!perPersona.has(u.persona)) perPersona.set(u.persona, { nome: u.persona, n: 0, aperte: 0, durate: [], ter: new Set(), ultima: '' });
+    const p = perPersona.get(u.persona); p.n++; p.ter.add(u.territorio_id); if (!u.rientro) p.aperte++; else p.durate.push(giorni(u.uscita, u.rientro)); if (u.uscita > p.ultima) p.ultima = u.uscita;
+  }
+  const n12 = uscite.filter(u => u.uscita >= annoFa).length, chiuse12 = chiuse.filter(u => u.rientro >= annoFa).length;
+  return {
+    righe, perMese, fasce, persone: [...perPersona.values()],
+    kpi: {
+      totale: righe.length, fuori: righe.filter(r => r.aperta).length, mai: righe.filter(r => r.fermo == null && !r.aperta).length,
+      fermi: righe.filter(r => r.fermo != null && r.fermo > 365).length, n12,
+      durataMedia: durate.length ? Math.round(durate.reduce((a, b) => a + b, 0) / durate.length) : null,
+      durataMediana: durate.length ? durate[Math.floor(durate.length / 2)] : null,
+      copertura: righe.length ? Math.round(righe.filter(r => r.aperta || (r.rientro && r.rientro >= annoFa) || (r.ultima && r.ultima >= annoFa)).length / righe.length * 100) : 0,
+      giroMesi: chiuse12 ? Math.round(righe.length / (chiuse12 / 12)) : null,
+      lunghe: righe.filter(r => r.aperta && giorni(r.aperta.uscita) > 120),
+      camp: righe.reduce((a, r) => a + r.camp, 0)
+    }
+  };
+}
+function apriDashboard() {
+  if (!usciteOk) { msg('Per le statistiche esegui prima supabase/aggiornamento_4.sql in Supabase.', true); return; }
+  const S = calcolaStatistiche(), k = S.kpi;
+  dashRighe = S.righe;
+  $('dashSub').textContent = `${k.totale} territori · ${uscite.length} uscite registrate · aggiornato ${new Date().toLocaleString('it', { dateStyle: 'short', timeStyle: 'short' })}`;
+  const tile = (v, l, n) => `<div class="ktile"><b>${v}</b><span>${l}</span>${n ? `<small>${n}</small>` : ''}</div>`;
+  const maxM = Math.max(1, ...S.perMese.map(x => x.usc)), maxF = Math.max(1, ...S.fasce.map(x => x.n));
+  const nomeMese = m => new Date(m + '-15').toLocaleDateString('it', { month: 'short' });
+  const dispon = S.righe.filter(r => !r.aperta).sort((a, b) => (b.fermo ?? 1e9) - (a.fermo ?? 1e9)).slice(0, 10);
+  $('dashBody').innerHTML = `
+    <div class="kgrid">
+      ${tile(k.fuori, 'in uscita adesso', `${k.totale - k.fuori} disponibili`)}
+      ${tile(k.n12, 'uscite negli ultimi 12 mesi')}
+      ${tile(k.durataMedia != null ? durataTxt(k.durataMedia) : '—', 'tempo medio con una persona', k.durataMediana != null ? `mediana ${durataTxt(k.durataMediana)}` : 'nessun rientro ancora')}
+      ${tile(k.copertura + '%', 'territori lavorati in 12 mesi')}
+      ${tile(k.giroMesi != null ? k.giroMesi + ' mesi' : '—', 'per lavorare tutti i territori', 'al ritmo degli ultimi 12 mesi')}
+      ${tile(k.mai, 'mai lavorati')}
+      ${tile(k.fermi, 'fermi da oltre un anno')}
+      ${tile(k.camp.toLocaleString('it'), 'campanelli nei territori')}
+    </div>
+    <div class="dgrid">
+      <div class="dcard"><h3>Uscite per mese</h3><p class="hint">Territori presi negli ultimi 12 mesi</p>
+        <div class="cols" role="img" aria-label="Uscite per mese">${S.perMese.map(x => `<div class="col" title="${nomeMese(x.m)}: ${x.usc} uscite, ${x.rie} rientri">${x.usc ? `<em>${x.usc}</em>` : ''}<i style="height:${x.usc / maxM * 100}%"></i></div>`).join('')}</div>
+        <div class="colx">${S.perMese.map(x => `<span>${nomeMese(x.m)}</span>`).join('')}</div></div>
+      <div class="dcard"><h3>Quanto resta fuori un territorio</h3><p class="hint">Uscite concluse, per durata</p>
+        <div class="cols" role="img" aria-label="Durata delle uscite">${S.fasce.map(x => `<div class="col" title="${x.l}: ${x.n}">${x.n ? `<em>${x.n}</em>` : ''}<i style="height:${x.n / maxF * 100}%"></i></div>`).join('')}</div>
+        <div class="colx">${S.fasce.map(x => `<span>${x.l}</span>`).join('')}</div></div>
+    </div>
+    <div class="dgrid">
+      <div class="dcard"><h3>Da assegnare per primi</h3><p class="hint">Disponibili, fermi da più tempo</p>
+        <ul class="lista-semplice">${dispon.map(r => `<li><a href="#" data-apri="${r.id}">${esc(r.nome)}</a><span>${r.fermo == null ? 'mai lavorato' : 'fermo da ' + durataTxt(r.fermo)}</span></li>`).join('') || '<li>Nessuno</li>'}</ul></div>
+      <div class="dcard"><h3>Fuori da più di 4 mesi</h3><p class="hint">Uscite ancora aperte da sollecitare</p>
+        <ul class="lista-semplice">${k.lunghe.sort((a, b) => a.aperta.uscita.localeCompare(b.aperta.uscita)).map(r => `<li><a href="#" data-apri="${r.id}">${esc(r.nome)}</a><span>${esc(r.aperta.persona)} · ${durataTxt(giorni(r.aperta.uscita))}</span></li>`).join('') || '<li>Nessuna 👍</li>'}</ul></div>
+    </div>
+    <div class="dcard" style="margin-bottom:16px"><h3>Territori</h3><p class="hint">Tocca un'intestazione per ordinare · tocca una riga per aprire il territorio</p>
+      <div class="scroll"><table class="dtab" id="dashTab"></table></div></div>
+    <div class="dcard"><h3>Persone</h3><p class="hint">Chi ha lavorato i territori</p>
+      <div class="scroll"><table class="dtab"><thead><tr><th>Persona</th><th class="n">Uscite</th><th class="n">In corso</th><th class="n">Territori diversi</th><th class="n">Tempo medio</th><th class="n">Ultima uscita</th></tr></thead>
+      <tbody>${S.persone.sort((a, b) => b.n - a.n).map(p => `<tr><td>${esc(p.nome)}</td><td class="n">${p.n}</td><td class="n">${p.aperte || ''}</td><td class="n">${p.ter.size}</td><td class="n">${p.durate.length ? durataTxt(Math.round(p.durate.reduce((a, b) => a + b, 0) / p.durate.length)) : '—'}</td><td class="n">${dataIt(p.ultima)}</td></tr>`).join('') || '<tr><td colspan="6" class="hint">Nessuna uscita registrata: si comincia dal dettaglio di un territorio → Assegna.</td></tr>'}</tbody></table></div></div>`;
+  disegnaTabDash();
+  $('dash').classList.remove('hidden'); $('dashX').focus();
+}
+const COLONNE = [['nome', 'Territorio'], ['n', 'Uscite totali', 1], ['n12', 'Ultimi 12 mesi', 1], ['durata', 'Tempo medio', 1], ['ultima', 'Ultima uscita', 1], ['fermo', 'Fermo da', 1], ['stato', 'Stato'], ['camp', 'Campanelli', 1], ['ver', 'Verificati', 1]];
+function disegnaTabDash() {
+  const { k, dir } = dashOrd, val = r => k === 'stato' ? (r.aperta ? r.aperta.persona : '') : k === 'fermo' ? (r.aperta ? -1 : r.fermo ?? 1e9) : r[k];
+  const righe = [...dashRighe].sort((a, b) => { const x = val(a), y = val(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? natCmp(x, y) : x - y) * dir; });
+  const maxN = Math.max(1, ...righe.map(r => r.n));
+  $('dashTab').innerHTML = `<thead><tr>${COLONNE.map(([c, l, num]) => `<th data-col="${c}" class="${num ? 'n' : ''}"${c === k ? ` aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}</th>`).join('')}</tr></thead>
+    <tbody>${righe.map(r => `<tr class="click" data-apri="${r.id}"><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:${esc(r.colore)}"></span>${esc(r.nome)}</td>
+      <td class="n"><span class="mini" style="width:${r.n / maxN * 40}px"></span>${r.n}</td><td class="n">${r.n12}</td><td class="n">${r.durata != null ? durataTxt(r.durata) : '—'}</td><td class="n">${dataIt(r.ultima) || '—'}</td>
+      <td class="n">${r.aperta ? '—' : r.fermo == null ? 'mai' : durataTxt(r.fermo)}</td><td>${r.aperta ? `↗ ${esc(r.aperta.persona)}` : 'disponibile'}</td><td class="n">${r.camp}</td><td class="n">${r.ver != null ? r.ver + '%' : '—'}</td></tr>`).join('')}</tbody>`;
+}
+$('dashBody').addEventListener('click', e => {
+  const th = e.target.closest('th[data-col]');
+  if (th && th.closest('#dashTab')) { const c = th.dataset.col; dashOrd = { k: c, dir: dashOrd.k === c ? -dashOrd.dir : (c === 'nome' || c === 'stato' ? 1 : -1) }; disegnaTabDash(); return; }
+  const a = e.target.closest('[data-apri]');
+  if (a) { e.preventDefault(); $('dash').classList.add('hidden'); apriTerritorio(+a.dataset.apri).catch(fail); }
+});
+$('bDash').onclick = () => apriDashboard();
+$('dashX').onclick = () => $('dash').classList.add('hidden');
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('dash').classList.contains('hidden')) $('dash').classList.add('hidden'); });
+$('dashCsv').onclick = () => {
+  const q = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const righe = [['Territorio', 'Uscite totali', 'Ultimi 12 mesi', 'Tempo medio (giorni)', 'Ultima uscita', 'Ultimo rientro', 'Fermo da (giorni)', 'In uscita a', 'Dal', 'Campanelli', '% verificati']]
+    .concat(dashRighe.map(r => [r.nome, r.n, r.n12, r.durata ?? '', dataIt(r.ultima), dataIt(r.rientro), r.aperta ? '' : r.fermo ?? 'mai', r.aperta?.persona || '', dataIt(r.aperta?.uscita), r.camp, r.ver ?? '']))
+    .concat([[], ['Territorio', 'Persona', 'Uscita', 'Rientro', 'Giorni']])
+    .concat(uscite.map(u => [ter.get(u.territorio_id)?.nome || u.territorio_id, u.persona, dataIt(u.uscita), dataIt(u.rientro), u.rientro ? giorni(u.uscita, u.rientro) : '']));
+  const blob = new Blob(['﻿' + righe.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `statistiche-territori-${oggiISO()}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
 
 // ---------------- descrizione leggibile del territorio: vie e numeri ----------------
 function descrizioneVie(cs) {

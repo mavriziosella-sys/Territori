@@ -102,6 +102,28 @@ grant all on public.profili, public.territori, public.civici to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 revoke all on public.profili, public.territori, public.civici from anon;
 
+-- ---------- Registro delle uscite (statistiche) ----------
+create table if not exists public.assegnazioni (
+  id             bigserial primary key,
+  territorio_id  bigint not null references public.territori(id) on delete cascade,
+  persona        text not null,
+  uscita         date not null default current_date,
+  rientro        date,
+  note           text,
+  creato_il      timestamptz not null default now(),
+  check (rientro is null or rientro >= uscita)
+);
+create index if not exists assegnazioni_territorio_idx on public.assegnazioni (territorio_id, uscita desc);
+
+alter table public.assegnazioni enable row level security;
+drop policy if exists assegnazioni_admin on public.assegnazioni;
+create policy assegnazioni_admin on public.assegnazioni for all
+  using (public.is_admin()) with check (public.is_admin());
+
+grant select, insert, update, delete on public.assegnazioni to authenticated;
+grant usage, select on sequence public.assegnazioni_id_seq to authenticated;
+grant all on public.assegnazioni to service_role;
+
 -- ---------- Funzioni chiamate dall'app ----------
 
 -- Un utente aggiorna i campanelli solo dei civici nei territori assegnati a lui.
