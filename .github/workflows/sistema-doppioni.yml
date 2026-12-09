@@ -1,0 +1,25 @@
+name: Sistema territori doppi
+
+on:
+  workflow_dispatch:
+    inputs:
+      esegui:
+        description: 'Scrivi davvero nel database (se non spuntato è solo una prova)'
+        type: boolean
+        default: false
+
+jobs:
+  sistema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Passa i civici rimasti ai territori nuovi ed elimina i doppioni
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ESEGUI: ${{ inputs.esegui }}
+        run: python scripts/sistema_doppioni.py

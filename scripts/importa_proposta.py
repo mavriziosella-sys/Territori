@@ -104,6 +104,10 @@ def main():
             sb._req("DELETE", f"/rest/v1/territori?id=in.({urllib.parse.quote(blocco)})", headers={"Prefer": "return=minimal"})
         print(f"Eliminati {len(da_eliminare)} territori attuali rimasti vuoti; tenuti {len(vuoti) - len(da_eliminare)}")
 
+    # civici rimasti nei territori vecchi (nel database ma non nella proposta): al territorio nuovo che li contiene
+    from sistema_doppioni import sistema
+    sistema(sb, True)
+
 
 if __name__ == "__main__":
     main()
